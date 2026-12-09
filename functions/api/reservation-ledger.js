@@ -10,7 +10,7 @@ async function internalAppointments(env){
  let rows;
  try{
  const table=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='internal_booking_tests'").first();
- rows=table?(await env.DB.prepare("SELECT slot,status,event_uri FROM internal_booking_tests ORDER BY slot DESC LIMIT 20").all()).results||[]:[];
+ rows=table?(await env.DB.prepare("SELECT slot,status,event_uri,invitee_uri FROM internal_booking_tests ORDER BY slot DESC LIMIT 3").all()).results||[]:[];
  }catch{return '<section><h3>Internal technical appointments</h3><p>Test ledger unavailable.</p></section>';}
  const token=env.CALENDLY_API_TOKEN?.trim();
  const safeEvent=/^https:\/\/api\.calendly\.com\/scheduled_events\/[a-zA-Z0-9-]+$/;
@@ -24,11 +24,31 @@ async function internalAppointments(env){
  let state="Not verified",when=Number.isFinite(Date.parse(r.slot))?fmt.format(new Date(r.slot))+" ET":"Unknown";
  if(r.status==="submitting"||r.status==="needs_review")state="Review required — do not retry blindly";
  else if(verified&&safeEvent.test(r.event_uri||"")){
- try{const e=await read(r.event_uri);if(e?.uri===r.event_uri&&e.event_type===testType&&Number.isFinite(Date.parse(e.start_time))&&Date.parse(e.start_time)===Date.parse(r.slot))state=e.status==="active"?"Confirmed in Calendly":e.status==="canceled"?"Cancelled in Calendly":"Unknown Calendly status";else state="Record mismatch — review";}catch{state="Calendly unavailable — not verified";}
+ try{
+ const safeInvitee=/^https:\/\/api\.calendly\.com\/scheduled_events\/[a-zA-Z0-9-]+\/invitees\/[a-zA-Z0-9-]+$/;
+ let eventUri=r.event_uri,inviteeUri=r.invitee_uri,seen=new Set(),moved=false;
+ for(let hop=0;hop<4;hop++){
+ if(!safeEvent.test(eventUri)||!safeInvitee.test(inviteeUri||"")||!inviteeUri.startsWith(eventUri+"/invitees/")||seen.has(inviteeUri)){state="Record mismatch — review";break;}
+ seen.add(inviteeUri);
+ const [e,v]=await Promise.all([read(eventUri),read(inviteeUri)]);
+ if(e?.uri!==eventUri||e.event_type!==testType||v?.uri!==inviteeUri||v.event!==eventUri||v.email!=="thetissuetheory@gmail.com"||!Number.isFinite(Date.parse(e.start_time))||(!moved&&Date.parse(e.start_time)!==Date.parse(r.slot))){state="Record mismatch — review";break;}
+ if(v.rescheduled===true&&v.new_invitee){
+ if(!safeInvitee.test(v.new_invitee)){state="Reschedule reference unavailable — review";break;}
+ const next=await read(v.new_invitee);
+ if(next?.uri!==v.new_invitee||next.old_invitee!==inviteeUri||next.email!==v.email||!safeEvent.test(next.event||"")||!next.uri.startsWith(next.event+"/invitees/")){state="Reschedule link mismatch — review";break;}
+ inviteeUri=next.uri;eventUri=next.event;moved=true;state="Further reschedules — review";continue;
+ }
+ when=fmt.format(new Date(e.start_time))+" ET";
+ state=v.status==="canceled"||e.status==="canceled"?"Cancelled in Calendly":v.status==="active"&&e.status==="active"?(moved?"Rescheduled · confirmed in Calendly":"Confirmed in Calendly"):"Unknown Calendly status";
+ if(v.rescheduled===true&&!v.new_invitee)state="Rescheduled — replacement not available";
+ break;
+ }
+ }catch{state="Calendly unavailable — not verified";}
+
  }
  return '<tr><td>'+esc(when)+'</td><td>15-minute internal technical test</td><td>Verified during booking attempt</td><td>'+esc(r.status)+'</td><td>'+esc(state)+'</td><td>$0.00</td></tr>';
  }));
- return '<section style="margin:20px 0"><div class="eyebrow">Live calendar connection · test only</div><h3>Internal technical appointments</h3><p>Current status is checked directly with Calendly whenever you open or refresh this page. These are not massage appointments.</p><p><a href="/api/reservation-ledger">Refresh appointment status</a> · <a href="/api/live-test-calendar">Internal booking test</a></p><div class="scroll"><table><thead><tr><th>Appointment (Eastern)</th><th>Type</th><th>Test card</th><th>Local record</th><th>Current Calendly status</th><th>Charged by test</th></tr></thead><tbody>'+(output.join("")||'<tr><td colspan="6">No internal booking records found.</td></tr>')+'</tbody></table></div><small>Up to 20 test records. Read-only status refresh; rescheduled events are not automatically linked yet. No health data or card identifiers displayed.</small></section>';
+ return '<section style="margin:20px 0"><div class="eyebrow">Live calendar connection · test only</div><h3>Internal technical appointments</h3><p>Current status and linked reschedules are checked directly with Calendly whenever you open or refresh this page. These are not massage appointments.</p><p><a href="/api/reservation-ledger">Refresh appointment status</a> · <a href="/api/live-test-calendar">Internal booking test</a></p><div class="scroll"><table><thead><tr><th>Appointment (Eastern)</th><th>Type</th><th>Test card</th><th>Local record</th><th>Current Calendly status</th><th>Charged by test</th></tr></thead><tbody>'+(output.join("")||'<tr><td colspan="6">No internal booking records found.</td></tr>')+'</tbody></table></div><small>Up to 3 recent test records. Read-only status refresh; follows up to three verified reschedule links. Unresolved records are flagged for review. No health data or card identifiers displayed.</small></section>';
 }
 
 export async function onRequestGet({request,env}){
