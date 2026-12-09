@@ -6,7 +6,7 @@ async function stripe(env,path,params,key){
  const headers={Authorization:"Bearer "+env.STRIPE_SECRET_KEY};
  if(params){headers["Content-Type"]="application/x-www-form-urlencoded";headers["Idempotency-Key"]=key;}
  const r=await fetch("https://api.stripe.com/v1/"+path,{method:params?"POST":"GET",headers,body:params?new URLSearchParams(params):undefined});
- const data=await r.json();if(!r.ok||data.livemode!==false)throw Error("Stripe test request failed");return data;
+ const data=await r.json();if(!r.ok){const e=new Error("Stripe test request failed");e.safeCode=[r.status,data.error?.type,data.error?.code,data.error?.param].filter(x=>typeof x==="number"||(typeof x==="string"&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(x))).join(" / ");throw e;}if(data.livemode!==false)throw Error("Unexpected Stripe mode");return data;
 }
 const uuid=s=>/^[0-9a-f-]{36}$/.test(s||"");
 export async function onRequestGet(ctx){
@@ -34,18 +34,25 @@ export async function onRequestPost(ctx){
  const origin=request.headers.get("Origin");
  if(origin && origin!=="null" && origin!==u.origin)return page("Invalid origin.",403);
  if(request.headers.get("Sec-Fetch-Site")==="cross-site")return page("Invalid origin.",403);
+ let stage="form";
  try{
  const f=await request.formData();const id=f.get("id");
  const cookie=(request.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-tt-test-csrf="))?.split("=")[1];
  if(!uuid(id)||cookie!==id)return page("Test session expired. Reopen the test page.",403);
  if(f.get("consent")!=="yes")return page("Consent required.",400);
+ stage="database insert";
  await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO clients(id,email) VALUES(?,?)").bind(id,"sandbox@example.com"),env.DB.prepare("INSERT OR IGNORE INTO reservations(id,client_id,service_code,amount_cents,consent_version,consent_at) VALUES(?,?,'signature',10000,'sandbox-v1',CURRENT_TIMESTAMP)").bind(id,id)]);
+ stage="database read";
  const row=await env.DB.prepare("SELECT status,consent_version FROM reservations WHERE id=? AND client_id=?").bind(id,id).first();
  if(row?.status!=="pending"||row.consent_version!=="sandbox-v1")return page("Test already completed or invalid.",409);
+ stage="Stripe customer creation";
  const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Fictional Tissue Theory Test", "metadata[reservation_id]":id},"tt-test-customer-"+id);
+ stage="database customer update";
  await env.DB.prepare("UPDATE clients SET stripe_customer_id=? WHERE id=? AND (stripe_customer_id IS NULL OR stripe_customer_id=?)").bind(c.id,id,c.id).run();
+ stage="Stripe checkout session creation";
  const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","payment_method_types[0]":"card",customer:c.id,client_reference_id:id,"setup_intent_data[metadata][reservation_id]":id,success_url:u.origin+u.pathname+"?id="+id+"&session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-test-checkout-"+id);
+ stage="checkout redirect";
  const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
- }catch{return page("Unable to start test checkout. No payment was requested.",503);}
+ }catch(e){return page("<h2>Test checkout diagnostic</h2><p>Failed at: "+stage+"</p><p>"+(e.safeCode||"No additional safe error details")+"</p><p>No payment was requested.</p>",503);}
 }
