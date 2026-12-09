@@ -50,7 +50,7 @@ export async function onRequestPost(ctx){
  stage="database customer update";
  await env.DB.prepare("UPDATE clients SET stripe_customer_id=? WHERE id=? AND (stripe_customer_id IS NULL OR stripe_customer_id=?)").bind(c.id,id,c.id).run();
  stage="Stripe checkout session creation";
- const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","payment_method_types[0]":"card",customer:c.id,client_reference_id:id,"setup_intent_data[metadata][reservation_id]":id,success_url:u.origin+u.pathname+"?id="+id+"&session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-test-checkout-"+id);
+ const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",customer:c.id,client_reference_id:id,"setup_intent_data[metadata][reservation_id]":id,success_url:u.origin+u.pathname+"?id="+id+"&session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-test-checkout-"+id);
  stage="checkout redirect";
  const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
