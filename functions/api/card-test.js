@@ -1,6 +1,6 @@
 // Private preview diagnostic only; no real appointment or payment creation.
-const H={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow","Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
-const page=(body,status=200)=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tissue Theory sandbox</title><style>body{background:#f7f2e8;color:#513d30;font:18px Georgia,serif;max-width:600px;margin:50px auto;padding:24px}button{background:#a85c45;color:white;padding:14px;border:0;font:inherit}small{display:block;margin:16px 0}</style><h1>The Tissue Theory</h1><p>Private sandbox · fictional data only</p>'+body+'</html>',{status,headers:H});
+const H={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow","Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"};
+const page=(body,status=200,extra={})=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tissue Theory sandbox</title><style>body{background:#f7f2e8;color:#513d30;font:18px Georgia,serif;max-width:600px;margin:50px auto;padding:24px}button{background:#a85c45;color:white;padding:14px;border:0;font:inherit}small{display:block;margin:16px 0}</style><h1>The Tissue Theory</h1><p>Private sandbox · fictional data only</p>'+body+'</html>',{status,headers:{...H,...extra}});
 const allowed=({request,env})=>env.STRIPE_SECRET_KEY?.startsWith("sk_test_")&&env.DB&&new URL(request.url).hostname.endsWith(".the-tissue-theory.pages.dev");
 async function stripe(env,path,params,key){
  const headers={Authorization:"Bearer "+env.STRIPE_SECRET_KEY};
@@ -13,7 +13,7 @@ export async function onRequestGet(ctx){
  if(!allowed(ctx))return page("Unavailable",404);
  const {request,env}=ctx; const u=new URL(request.url);
  const id=u.searchParams.get("id"),sid=u.searchParams.get("session_id");
- if(!id&&!sid){const token=crypto.randomUUID();return page('<h2>Save a test card</h2><p>Sample 60-minute appointment: $100. Due now: $0.</p><form method="post"><input type="hidden" name="id" value="'+token+'"><label><input type="checkbox" name="consent" value="yes" required> I agree to save a fictional card for this test. First late cancellation or no-show waived; subsequent occurrences within 24 hours may incur 50% of the scheduled price. No charge today.</label><p><button>Continue to Stripe test checkout</button></p></form><small>Use only Stripe test card 4242 4242 4242 4242. No real appointment is created.</small>');}
+ if(!id&&!sid){const token=crypto.randomUUID();return page('<h2>Save a test card</h2><p>Sample 60-minute appointment: $100. Due now: $0.</p><form method="post"><input type="hidden" name="id" value="'+token+'"><label><input type="checkbox" name="consent" value="yes" required> I agree to save a fictional card for this test. First late cancellation or no-show waived; subsequent occurrences within 24 hours may incur 50% of the scheduled price. No charge today.</label><p><button>Continue to Stripe test checkout</button></p></form><small>Use only Stripe test card 4242 4242 4242 4242. No real appointment is created.</small>',200,{'Set-Cookie':'__Host-tt-test-csrf='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900'});}
  if(!uuid(id)||!/^cs_test_[A-Za-z0-9]+$/.test(sid||""))return page("Invalid test reference.",400);
  try{
  const row=await env.DB.prepare("SELECT r.*,c.stripe_customer_id FROM reservations r JOIN clients c ON c.id=r.client_id WHERE r.id=? AND r.consent_version='sandbox-v1'").bind(id).first();
@@ -31,10 +31,14 @@ export async function onRequestGet(ctx){
 export async function onRequestPost(ctx){
  if(!allowed(ctx))return page("Unavailable",404);
  const {request,env}=ctx;const u=new URL(request.url);
- if(request.headers.get("Origin")!==u.origin)return page("Invalid origin.",403);
+ const origin=request.headers.get("Origin");
+ if(origin && origin!=="null" && origin!==u.origin)return page("Invalid origin.",403);
+ if(request.headers.get("Sec-Fetch-Site")==="cross-site")return page("Invalid origin.",403);
  try{
  const f=await request.formData();const id=f.get("id");
- if(!uuid(id)||f.get("consent")!=="yes")return page("Consent required.",400);
+ const cookie=(request.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-tt-test-csrf="))?.split("=")[1];
+ if(!uuid(id)||cookie!==id)return page("Test session expired. Reopen the test page.",403);
+ if(f.get("consent")!=="yes")return page("Consent required.",400);
  await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO clients(id,email) VALUES(?,?)").bind(id,"sandbox@example.com"),env.DB.prepare("INSERT OR IGNORE INTO reservations(id,client_id,service_code,amount_cents,consent_version,consent_at) VALUES(?,?,'signature',10000,'sandbox-v1',CURRENT_TIMESTAMP)").bind(id,id)]);
  const row=await env.DB.prepare("SELECT status,consent_version FROM reservations WHERE id=? AND client_id=?").bind(id,id).first();
  if(row?.status!=="pending"||row.consent_version!=="sandbox-v1")return page("Test already completed or invalid.",409);
