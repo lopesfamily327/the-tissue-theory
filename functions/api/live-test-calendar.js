@@ -38,10 +38,19 @@ export async function onRequestGet({request,env}){
  }catch{return page('<h2>Availability unavailable</h2><p>Live availability could not be retrieved. No simulated times are substituted.</p><a href="/api/live-test-calendar">Retry</a>',503);}
 }
 async function stripe(env,path,params,key){
- const h={Authorization:"Bearer "+env.STRIPE_SECRET_KEY};
+ const token=env.STRIPE_SECRET_KEY.trim();
+ const fail=s=>{const e=new Error("Stripe sandbox request failed");e.safe=s;throw e;};
+ if(!/^sk_test_[A-Za-z0-9_]+$/.test(token))fail("Invalid sandbox key formatting");
+ const h={Authorization:"Bearer "+token,Accept:"application/json"};
  if(params){h["Content-Type"]="application/x-www-form-urlencoded";h["Idempotency-Key"]=key;}
- const r=await fetch("https://api.stripe.com/v1/"+path,{method:params?"POST":"GET",headers:h,body:params?new URLSearchParams(params):undefined,redirect:"error"});
- const d=await r.json();if(!r.ok){const e=new Error("Stripe sandbox request failed");e.safe=[r.status,d.error?.type,d.error?.code,d.error?.param].filter(x=>typeof x==="number"||(typeof x==="string"&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(x))).join(" / ");throw e;}if(d.livemode!==false)throw Error("Unexpected Stripe mode");return d;
+ let r;
+ try{r=await fetch("https://api.stripe.com/v1/"+path,{method:params?"POST":"GET",headers:h,body:params?new URLSearchParams(params):undefined,redirect:"manual"});}catch{fail("Stripe network request failed before HTTP response");}
+ if(r.status>=300&&r.status<400)fail("Stripe returned redirect HTTP "+r.status+" (not followed)");
+ let d;try{d=await r.json();}catch{fail("Stripe returned non-JSON HTTP "+r.status);}
+ if(!r.ok)fail([r.status,d.error?.type,d.error?.code,d.error?.param].filter(x=>typeof x==="number"||(typeof x==="string"&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(x))).join(" / "));
+ if(d.livemode!==false)fail(d.livemode===true?"Unexpected live object — blocked":"Stripe response did not explicitly confirm test mode");
+ if(path==="customers"&&!/^cus_[A-Za-z0-9]+$/.test(d.id||""))fail("Unexpected customer identifier");
+ return d;
 }
 export async function onRequestPost({request,env}){
  const u=new URL(request.url);
