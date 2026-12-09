@@ -7,7 +7,14 @@ export async function onRequestGet({request,env}){
  if(!new URL(request.url).hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.startsWith("sk_test_")||!env.DB||!env.CALENDLY_API_TOKEN)return reply("Preview credentials unavailable",404);
  let stage="Account";
  try{
- const get=async path=>{const r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+env.CALENDLY_API_TOKEN},redirect:"error"});if(!r.ok){const e=new Error();e.status=r.status;throw e;}return r.json();};
+ const token=env.CALENDLY_API_TOKEN.trim();
+ if(!token||/[^\x21-\x7e]/.test(token))return reply("Calendly credential contains invalid whitespace or characters. Recopy the token without spaces.",400);
+ const get=async path=>{
+ let r;
+ try{r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});}catch{const e=new Error();e.detail="Network request or header construction failed";throw e;}
+ if(!r.ok){const e=new Error();e.status=r.status;e.detail=r.status>=300&&r.status<400?"API returned a redirect (not followed to protect credentials)":r.status===401?"Token rejected or expired":r.status===403?"Permission denied": "API returned an error";throw e;}
+ try{return await r.json();}catch{const e=new Error();e.status=r.status;e.detail="Response was not valid JSON";throw e;}
+ };
  const u=await get("users/me");
  if(u.resource?.uri!==account)return reply("Unexpected Calendly account. Test stopped.",409);
  stage="Event types";
@@ -17,5 +24,5 @@ export async function onRequestGet({request,env}){
  const correct=matched.filter(x=>x.duration===expected[x.uri.split("/").pop()]);
  const inactive=matched.filter(x=>x.active===false);
  return reply("Calendly account: connected\nExpected services found: "+matched.length+"/4\nCorrect durations: "+correct.length+"/4\nServices inactive: "+inactive.length+"/4\nNo appointments created or changed.");
- }catch(e){return reply("Calendly check failed at: "+stage+"\nHTTP status: "+(Number.isInteger(e.status)?e.status:"unavailable")+"\nNo appointments created or changed.",503);}
+ }catch(e){return reply("Calendly check failed at: "+stage+"\nHTTP status: "+(Number.isInteger(e.status)?e.status:"unavailable")+"\nDiagnostic: "+(e.detail||"Unexpected response processing failure")+"\nNo appointments created or changed.",503);}
 }
