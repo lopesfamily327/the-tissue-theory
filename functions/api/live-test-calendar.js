@@ -41,27 +41,28 @@ async function stripe(env,path,params,key){
  const h={Authorization:"Bearer "+env.STRIPE_SECRET_KEY};
  if(params){h["Content-Type"]="application/x-www-form-urlencoded";h["Idempotency-Key"]=key;}
  const r=await fetch("https://api.stripe.com/v1/"+path,{method:params?"POST":"GET",headers:h,body:params?new URLSearchParams(params):undefined,redirect:"error"});
- const d=await r.json();if(!r.ok||d.livemode!==false)throw Error("Stripe sandbox request failed");return d;
+ const d=await r.json();if(!r.ok){const e=new Error("Stripe sandbox request failed");e.safe=[r.status,d.error?.type,d.error?.code,d.error?.param].filter(x=>typeof x==="number"||(typeof x==="string"&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(x))).join(" / ");throw e;}if(d.livemode!==false)throw Error("Unexpected Stripe mode");return d;
 }
 export async function onRequestPost({request,env}){
  const u=new URL(request.url);
  if(!u.hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.startsWith("sk_test_")||!env.DB||!env.CALENDLY_API_TOKEN||!request.headers.get("Cf-Access-Jwt-Assertion"))return page("Private preview sign-in required.",403);
  const origin=request.headers.get("Origin");if((origin&&origin!=="null"&&origin!==u.origin)||request.headers.get("Sec-Fetch-Site")==="cross-site")return page("Invalid origin.",403);
+ let stage="Form validation";
  try{
  const f=await request.formData(),slot=f.get("slot"),nonce=f.get("nonce");
  const cookie=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-tt-live-csrf="))?.split("=")[1];
  if(!/^[0-9a-f-]{36}$/.test(nonce||"")||nonce!==cookie||f.get("consent")!=="yes"||typeof slot!=="string"||!Number.isFinite(Date.parse(slot))||new Date(slot).toISOString()!==slot)return page("Invalid or expired test selection.",400);
  const token=env.CALENDLY_API_TOKEN.trim();
- const get=async path=>{const r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});if(!r.ok)throw Error("Calendar request failed");return r.json();};
- const account=await get("users/me"),event=(await get("event_types/"+id)).resource;
+ const get=async path=>{const r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});if(!r.ok){const e=new Error("Calendar request failed");e.safe="HTTP "+r.status;throw e;}return r.json();};
+ stage="Calendly account";const account=await get("users/me");stage="Calendly event";const event=(await get("event_types/"+id)).resource;
  if(account.resource?.uri!=="https://api.calendly.com/users/a02cbff4-f890-486c-b68a-1a74a718b843"||event?.uri!==uri||event.active!==true||event.secret!==true||event.duration!==15||event.is_paid!==false)return page("Internal test event configuration changed.",409);
  const start=new Date(Date.now()+86400000+60000),end=new Date(start.getTime()+6*86400000);
  if(Date.parse(slot)<start.getTime()||Date.parse(slot)>=end.getTime())return page("Choose a fresh test time.",409);
- const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
+ stage="Calendly availability";const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
  if(!Array.isArray(data.collection)||!data.collection.some(x=>x.status==="available"&&Number.isFinite(Date.parse(x.start_time))&&new Date(x.start_time).toISOString()===slot))return page("Time unavailable. Choose another test time.",409);
- const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Internal technical test"},"tt-live-customer-"+nonce);
- const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",customer:c.id,"metadata[purpose]":"internal-calendar-test","metadata[slot]":slot,"setup_intent_data[metadata][purpose]":"internal-calendar-test","setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
- const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
+ stage="Stripe customer";const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Internal technical test"},"tt-live-customer-"+nonce);
+ stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",customer:c.id,"metadata[purpose]":"internal-calendar-test","metadata[slot]":slot,"setup_intent_data[metadata][purpose]":"internal-calendar-test","setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
+ stage="Checkout redirect";const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
- }catch{return page("Test card setup could not start. No appointment or payment created.",503);}
+ }catch(e){return page("<h2>Test card setup diagnostic</h2><p>Failed at: "+stage+"</p><p>"+(e.safe||"No additional safe error details")+"</p><p>No appointment or payment created.</p><a href=\"/api/live-test-calendar\">Retry test</a>",503);}
 }
