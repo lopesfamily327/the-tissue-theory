@@ -4,9 +4,8 @@ The client route is `/book`. The private owner view is `/book-desk`. The coming-
 
 ## Prepare and verify in the owner preview
 
-- Provision a dedicated D1 database for this path and apply `client-booking-schema.sql`. Use separate database bindings in the preview and production environments. The rehearsal database used by `/api/*` is independent.
-- In the preview environment only, set `CLIENT_BOOKING_MODE=owner-preview`. Supply `CLIENT_BOOKING_DB`, the Stripe test secret as `CLIENT_BOOKING_STRIPE_KEY`, `CLIENT_BOOKING_CALENDLY_TOKEN`, `CLIENT_BOOKING_CALENDLY_OWNER`, the technical location as `CLIENT_BOOKING_CALENDLY_LOCATION`, and the four hidden sandbox Calendly IDs as `CLIENT_BOOKING_EVENT_60`, `CLIENT_BOOKING_EVENT_75`, `CLIENT_BOOKING_EVENT_90`, and `CLIENT_BOOKING_EVENT_105`. The 4 event IDs must be distinct. Use Cloudflare secret storage for provider credentials.
-- Retain the existing Cloudflare Access verifier settings for the protected paths. The preview accepts only test Stripe credentials and uses a controlled fictional invitee, regardless of submitted contact fields.
+- The branch preview uses the already configured test Stripe key, Calendly token and private sandbox database when no explicit booking mode is supplied. It initializes a separate client-booking table only after owner authentication. The default calendar mapping is the four hidden technical events. Owner-preview mode accepts only test Stripe keys and uses a controlled fictional invitee.
+- For a dedicated preview database or alternate test events, set `CLIENT_BOOKING_MODE=owner-preview` and supply overrides for the binding, provider credentials, owner, technical location and event IDs. Keep Cloudflare Access in place for both preview routes.
 - Verify each duration with actual provider availability, delivery of intake answers, separate notification delivery, booking recovery after closing Stripe, overlap rejection, replay rejection, and owner-side handling of uncertain requests. Repeat on a phone through hosted card setup.
 - Plan an expiry cleanup job for abandoned holds, audit retained records and review unresolved holds with Calendly before releasing them. Run the product and data-retention checks before accepting real client data.
 
@@ -18,3 +17,7 @@ The client route is `/book`. The private owner view is `/book-desk`. The coming-
 - Set `CLIENT_BOOKING_MODE=live` only on the approved production environment once the preflight passes. Verify the correct domain, confirm the existing brochure still loads, then publish the booking link.
 - Start with manual post-appointment checkout. Use the private owner view to find the saved Stripe customer and verify appointment status in Calendly. No charge is initiated by the client booking route. Keep cancellation fees manual at first.
 - Roll back by clearing `CLIENT_BOOKING_MODE` and removing the booking link. Preserve existing confirmed Calendly appointments and payment records and reconcile unresolved submissions with the providers.
+
+## Verification recorded
+
+Local mocked verification covers the production-gated client card-setup flow, the explicit confirmation step, replay prevention, and signed-out owner-view rejection. The first sandbox release returned “Online booking is closed” before the authenticated preview fallback was added. This does not verify production Cloudflare, Calendly or Stripe configuration.

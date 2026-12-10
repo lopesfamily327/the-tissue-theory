@@ -1,3 +1,4 @@
+import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
 import {clientBookingConfig} from "./_shared/client-booking-config.js";
 import {verifyOwner} from "./_shared/owner-access.js";
 import {services} from "./_shared/service-catalog.js";
@@ -20,6 +21,7 @@ export async function onRequestGet({request,env}){
  if(!config)return reply("<p>Booking management is closed.</p>",404);
  if(!(await verifyOwner(request,env)).ok)return reply("<p>Owner sign-in is required.</p>",403);
  try{
+  await ensurePreviewBookingSchema(config);
   const result=await config.db.prepare(
    "SELECT service_code,start_time,first_name,last_name,email,stripe_customer,status FROM client_booking_requests "+
    "WHERE status IN ('confirmed','review','submitting') ORDER BY start_time DESC LIMIT 75"

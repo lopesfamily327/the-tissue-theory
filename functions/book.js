@@ -1,3 +1,4 @@
+import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
 import {clientBookingConfig} from "./_shared/client-booking-config.js";
 import {verifyOwner} from "./_shared/owner-access.js";
 import {availableStarts,services} from "./_shared/service-catalog.js";
@@ -213,6 +214,7 @@ export async function onRequest({request,env}){
  if(!config.live&&!(await verifyOwner(request,env)).ok)return page("Private preview","<p>Owner sign-in is required.</p>",403);
  const url=new URL(request.url);
  try{
+  await ensurePreviewBookingSchema(config);
   if(request.method==="GET"){
    const id=url.searchParams.get("booking"),service=url.searchParams.get("service");
    if(id)return validId(id)&&cookie(request)===id?await checkOrConfirm(config,id,false):page("Booking details unavailable","<p>Use the same browser to check your booking.</p>",404);

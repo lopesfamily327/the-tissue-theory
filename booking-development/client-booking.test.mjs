@@ -93,3 +93,14 @@ test("booking management refuses signed-out visitors before reading client recor
  assert.equal(result.status,403);
  assert.equal(result.headers.get("Cache-Control"),"no-store");
 });
+
+test("existing test bindings are accepted only on the exact owner preview host",()=>{
+ const previewEnv={DB:{},STRIPE_SECRET_KEY:"sk_test_fixture",CALENDLY_API_TOKEN:"fixture"};
+ const preview=new Request("https://booking-sandbox.the-tissue-theory.pages.dev/book");
+ const config=clientBookingConfig(preview,previewEnv);
+ assert.equal(config.live,false);
+ assert.equal(config.db,previewEnv.DB);
+ assert.equal(clientBookingConfig(new Request(origin+"/book"),previewEnv),null);
+ assert.equal(clientBookingConfig(preview,{...previewEnv,STRIPE_SECRET_KEY:"sk_live_fixture"}),null);
+ assert.equal(clientBookingConfig(preview,{...previewEnv,CLIENT_BOOKING_MODE:"closed"}),null);
+});
