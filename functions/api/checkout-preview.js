@@ -1,3 +1,4 @@
+import {ensureRehearsalReviewTables,rehearsalReviewTable} from "../_shared/cancellation-policy.js";
 import {rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 import {services} from "../_shared/service-catalog.js";
 // Owner-authorized sandbox-only payment collection. Never uses a live key.
@@ -10,9 +11,6 @@ async function read(env,path){const r=await fetch("https://api.stripe.com/v1/"+p
 const menus={signature:[60,10000,"Signature Bodywork"],extended:[90,14500,"Extended Signature Bodywork"]};
 const extras={"0":"Restorative Foot Massage","1":"Head & Scalp Massage","2":"Restorative Facial Massage","3":"Assisted Stretching"};
 
-async function schema(env){
- await env.DB.prepare("CREATE TABLE IF NOT EXISTS internal_test_payments (setup_id TEXT PRIMARY KEY, amount INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('submitting','paid','review')), intent_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
-}
 const bookingSources=[
  {table:"internal_booking_tests",purpose:"internal-calendar-test"},
  ...rehearsalCalendars,
@@ -72,7 +70,7 @@ export async function onRequestGet(ctx){
  if(!allowed(ctx))return page("Private preview sign-in required.",403);
  const {env}=ctx;
  try{
- await schema(env);
+ await ensureRehearsalReviewTables(env.DB);
  const rows=await confirmedBookings(env);
  const fmt=new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"});
  const nonce=crypto.randomUUID();
@@ -96,7 +94,9 @@ export async function onRequestGet(ctx){
  }catch{}
  }
  const when=Number.isFinite(Date.parse(r.slot))?fmt.format(new Date(r.slot))+" ET":"Unknown";
- const form=!prior&&v.card&&v.price!==null?'<form method="post"><input type="hidden" name="setup" value="'+esc(r.setup_id)+'"><input type="hidden" name="nonce" value="'+nonce+'"><input type="hidden" name="amount" value="'+v.price+'"><label><input type="checkbox" required name="approve" value="yes"> I approve a simulated '+money(v.price)+' Stripe test payment. No real money moves.</label><button>Collect '+money(v.price)+' in test mode</button></form>':'<button disabled>Test payment unavailable</button>';
+ const review=await env.DB.prepare(`SELECT decision FROM ${rehearsalReviewTable} WHERE setup_id=?`).bind(r.setup_id).first();
+ if(review&&!prior)status="Cancellation review recorded";
+ const form=!prior&&!review&&v.card&&v.price!==null?'<form method="post"><input type="hidden" name="setup" value="'+esc(r.setup_id)+'"><input type="hidden" name="nonce" value="'+nonce+'"><input type="hidden" name="amount" value="'+v.price+'"><label><input type="checkbox" required name="approve" value="yes"> I approve a simulated '+money(v.price)+' Stripe test payment. No real money moves.</label><button>Collect '+money(v.price)+' in test mode</button></form>':'<button disabled>Test payment unavailable</button>';
  return '<section><p class="muted">Original internal test time: '+esc(when)+'</p><h3>'+esc(v.desc)+'</h3><div class="line"><span>Saved test card</span><strong class="'+(v.card?"good":"warn")+'">'+(v.card?"Verified":"Not verified")+'</strong></div><div class="line"><span>Demonstration duration</span><strong>'+(v.duration?v.duration+" minutes":"Not recorded")+'</strong></div><div class="line"><span>Enhancement</span><strong>'+esc(v.extra||"Not recorded")+'</strong></div><div class="line"><span>Example session amount</span><strong>'+(v.price===null?"Not recorded":money(v.price))+'</strong></div><p class="'+cls+'">'+esc(status)+'</p>'+receipt+form+'</section>';
  }));
  const response=page('<h2>Review test session payment</h2><p>Sandbox charges only. Prices come from the verified saved selection. Each setup can be submitted only once. Uncertain attempts must be reviewed in Stripe before taking any further action.</p>'+(cards.join("")||'<section><p>No confirmed internal test bookings yet.</p><a href="/api/live-test-calendar">Run an internal booking test</a></section>')+'<p><a href="https://dashboard.stripe.com/test/payments">Open Stripe test payments</a></p>');
@@ -114,14 +114,14 @@ export async function onRequestPost(ctx){
  try{
  const f=await request.formData();setup=f.get("setup");
  if(typeof setup!=="string"||!/^seti_[A-Za-z0-9]+$/.test(setup)||!csrf(request)||f.get("nonce")!==csrf(request)||f.get("approve")!=="yes")return page("Invalid or expired approval. Return to checkout.",403);
- await schema(env);
+ await ensureRehearsalReviewTables(env.DB);
  const rows=await confirmedBookings(env,setup);
  if(rows.length!==1)return page("Confirmed test booking not uniquely identified.",409);
  const [r]=rows;
  const v=await verifyBooking(env,r);
  if(!v.card||v.price===null||String(v.price)!==f.get("amount"))return page("Price or card not verified. No payment attempted.",409);
- const lock=await env.DB.prepare("INSERT OR IGNORE INTO internal_test_payments(setup_id,amount,state) VALUES(?,?,'submitting')").bind(setup,v.price).run();
- if(lock.meta?.changes!==1)return page("A test payment attempt already exists. Review checkout or Stripe; no duplicate submitted.",409);
+ const lock=await env.DB.prepare(`INSERT OR IGNORE INTO internal_test_payments(setup_id,amount,state) SELECT ?,?,'submitting' WHERE NOT EXISTS (SELECT 1 FROM ${rehearsalReviewTable} WHERE setup_id=?)`).bind(setup,v.price,setup).run();
+ if(lock.meta?.changes!==1)return page("A payment attempt or cancellation review already exists. No payment was submitted.",409);
  locked=true;
  const params=new URLSearchParams({amount:String(v.price),currency:"usd",customer:v.customer,payment_method:v.method,confirm:"true",off_session:"true",description:"Internal technical test only — no massage service","metadata[purpose]":"internal-session-payment","metadata[setup_id]":setup});
  const res=await fetch("https://api.stripe.com/v1/payment_intents",{method:"POST",headers:{Authorization:"Bearer "+env.STRIPE_SECRET_KEY.trim(),"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":"tt-test-payment-"+setup},body:params,redirect:"manual"});

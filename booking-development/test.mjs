@@ -337,3 +337,43 @@ test("Calendly cooldown accepts only a bounded future Retry-After", async () => 
   assert.equal(calendlyRetryAt(value,now),null);
  }
 });
+
+test("a verified canceled rehearsal records one manual review without sending a payment", async t => {
+ const {onRequestPost}=await import("../functions/api/reservation-ledger.js");
+ const {rehearsalCalendar}=await import("../functions/_shared/internal-rehearsal-calendar.js");
+ const origin="https://booking-sandbox.the-tissue-theory.pages.dev";
+ const event_uri="https://api.calendly.com/scheduled_events/test-event";
+ const invitee_uri=event_uri+"/invitees/test-invitee";
+ const slot="2030-01-07T15:00:00Z";
+ let stored=false;
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  assert.equal(options.method,undefined);
+  if(url===event_uri)return Response.json({resource:{uri:event_uri,start_time:slot,event_type:"https://api.calendly.com/event_types/"+rehearsalCalendar.id}});
+  assert.equal(url,invitee_uri);
+  return Response.json({resource:{uri:invitee_uri,event:event_uri,status:"canceled",email:"thetissuetheory@gmail.com",cancellation:{created_at:"2030-01-07T13:00:00Z"}}});
+ });
+ const env={STRIPE_SECRET_KEY:"sk_test_example",CALENDLY_API_TOKEN:"sandbox",DB:{
+  prepare(sql){
+   let args;
+   const statement={
+    bind(...values){args=values;return statement;},
+    first:async()=>({slot,event_uri,invitee_uri}),
+    run:async()=>{
+     if(!sql.startsWith("INSERT"))return {meta:{changes:0}};
+     assert.match(sql,/NOT EXISTS .*internal_test_payments/);
+     assert.deepEqual(args,["seti_test","late_cancel","first","waive",0,"seti_test"]);
+     if(stored)return {meta:{changes:0}};
+     stored=true;
+     return {meta:{changes:1}};
+    },
+   };
+   return statement;
+  },
+ }};
+ const request=()=>new Request(origin+"/api/reservation-ledger",{method:"POST",
+  headers:{Origin:origin,Cookie:"__Host-tt-cancellation-review=nonce","Cf-Access-Jwt-Assertion":"owner"},
+  body:new URLSearchParams({nonce:"nonce",setup:"seti_test",calendar:"60",history:"first"}),
+ });
+ assert.equal((await onRequestPost({request:request(),env})).status,303);
+ assert.equal((await onRequestPost({request:request(),env})).status,409);
+});

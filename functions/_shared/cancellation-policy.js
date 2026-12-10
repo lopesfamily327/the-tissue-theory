@@ -20,3 +20,13 @@ export function cancellationDecision(service, event, history) {
  if (history === "first") return { decision: "waive", cents: 0 };
  return { decision: "review_fee", cents: services[service].cents / 2 };
 }
+
+export const rehearsalReviewTable="internal_rehearsal_cancellation_reviews";
+
+export async function ensureRehearsalReviewTables(db){
+ await db.prepare("CREATE TABLE IF NOT EXISTS internal_test_payments (setup_id TEXT PRIMARY KEY, amount INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('submitting','paid','review')), intent_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare(`CREATE TABLE IF NOT EXISTS ${rehearsalReviewTable} (
+  setup_id TEXT PRIMARY KEY, occurrence TEXT NOT NULL, history TEXT NOT NULL,
+  decision TEXT NOT NULL, amount_cents INTEGER NOT NULL, reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ )`).run();
+}
