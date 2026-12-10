@@ -26,6 +26,72 @@ async function schedule(env){
  }catch(e){return '<section><h3>Today’s appointments</h3><p class="warn">Live schedule unavailable. '+( /^Calendar HTTP \\d{3}$/.test(e.message)?esc(e.message)+". ":"")+' Check Calendly directly; unavailable is not the same as no appointments.</p><a href="https://calendly.com/app">Open Calendly</a></section>';}
 }
 
+
+const usd=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n/100);
+async function stripeRead(env,path){
+ if(!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_SECRET_KEY?.trim()||""))throw Error("Sandbox required");
+ const r=await fetch("https://api.stripe.com/v1/"+path,{headers:{Authorization:"Bearer "+env.STRIPE_SECRET_KEY.trim(),Accept:"application/json"},redirect:"manual"});
+ if(!r.ok)throw Error("Stripe HTTP "+r.status);
+ return r.json();
+}
+async function cardCheck(env){
+ try{
+ const table=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='internal_booking_tests'").first();
+ const rows=table?(await env.DB.prepare("SELECT setup_id,slot FROM internal_booking_tests WHERE status='confirmed' ORDER BY created_at DESC LIMIT 3").all()).results||[]:[];
+ const fmt=new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"});
+ const items=await Promise.all(rows.map(async r=>{
+ let status="Not verified",cls="warn";
+ try{
+ if(!/^seti_[A-Za-z0-9]+$/.test(r.setup_id))throw Error("Invalid reference");
+ const s=await stripeRead(env,"setup_intents/"+r.setup_id);
+ if(s.id===r.setup_id&&s.livemode===false&&s.status==="succeeded"&&s.metadata?.purpose==="internal-calendar-test"&&s.metadata?.slot===r.slot&&/^pm_[A-Za-z0-9]+$/.test(s.payment_method||"")&&/^cus_[A-Za-z0-9]+$/.test(s.customer||"")){
+ const p=await stripeRead(env,"payment_methods/"+s.payment_method);
+ if(p.id===s.payment_method&&p.livemode===false&&p.type==="card"&&p.customer===s.customer){status="Test card saved";cls="good";}
+ else status="Card no longer verified";
+ }
+ }catch{}
+ const when=Number.isFinite(Date.parse(r.slot))?fmt.format(new Date(r.slot))+" ET":"Unknown";
+ return '<div class="appointment"><div><small>Original test time</small><strong>'+esc(when)+'</strong></div><div>Internal technical test<small>Payment method verification only</small></div><span class="'+cls+'">'+status+'</span></div>';
+ }));
+ return '<section><div class="eyebrow">Stripe · Sandbox</div><h3>Card on file</h3>'+(items.join("")||'<p>No confirmed internal test records found.</p>')+'<small>Checks up to three saved test cards against Stripe. Card numbers, contact details and payment identifiers are not displayed. Saving a card is not a payment or guarantee of future payment.</small></section>';
+ }catch{return '<section><h3>Card on file</h3><p>Unable to verify test card records.</p></section>';}
+}
+async function collections(env){
+ // Stripe charge creation date, Eastern time. Gross captured less recorded refunds, not profit or payout.
+ const now=new Date(),today=dayKey(now),year=today.slice(0,4);
+ const week=new Date(today+"T12:00:00Z");week.setUTCDate(week.getUTCDate()-((week.getUTCDay()+6)%7));const monday=week.toISOString().slice(0,10);
+ const month=today.slice(0,7);
+ const totals={today:[0,0],week:[0,0],month:[0,0],year:[0,0]};
+ let cursor="",complete=false;
+ try{
+ // Include a one-day UTC margin before New Year's Eastern midnight.
+ const earliest=Math.floor(Date.parse((Number(year)-1)+"-12-31T00:00:00Z")/1000);
+ for(let i=0;i<10;i++){
+ const q=new URLSearchParams({limit:"100","created[gte]":String(earliest),"created[lte]":String(Math.floor(now.getTime()/1000))});
+ if(cursor)q.set("starting_after",cursor);
+ const d=await stripeRead(env,"charges?"+q);
+ if(d.object!=="list"||!Array.isArray(d.data)||d.data.some(c=>c.livemode!==false))throw Error("Unexpected Stripe response");
+ for(const c of d.data){
+ if(c.currency!=="usd"||c.status!=="succeeded"||c.paid!==true||!Number.isInteger(c.amount_captured)||!Number.isInteger(c.amount_refunded)||!Number.isInteger(c.created))continue;
+ const k=dayKey(new Date(c.created*1000));
+ if(k>today)continue;
+ const add=t=>{totals[t][0]+=c.amount_captured;totals[t][1]+=c.amount_refunded;};
+ if(k===today)add("today");
+ if(k>=monday)add("week");
+ if(k.slice(0,7)===month)add("month");
+ if(k.slice(0,4)===year)add("year");
+ }
+ if(d.has_more===false){complete=true;break;}
+ const next=d.data.at(-1)?.id;
+ if(!/^ch_[A-Za-z0-9]+$/.test(next||"")||next===cursor)break;
+ cursor=next;
+ }
+ if(!complete)return '<section><h3>Stripe test collections</h3><p>Report exceeds the preview retrieval limit. Full totals are unavailable; use Stripe reports.</p><a href="https://dashboard.stripe.com/test/payments">Open Stripe</a></section>';
+ const names=[["today","Today"],["week","This week"],["month","This month"],["year","This year"]];
+ return '<section><div class="eyebrow">Financial overview · Sandbox only</div><h3>Stripe test collections</h3><div class="grid">'+names.map(([k,label])=>'<div class="tile"><small>'+label+'</small><strong>'+usd(totals[k][0]-totals[k][1])+'</strong><small>Captured '+usd(totals[k][0])+' · Refunded '+usd(totals[k][1])+'</small></div>').join("")+'</div><small>All successful captured USD charges in this Stripe test account, grouped by charge creation date in Eastern time; week starts Monday. Refunds reduce the original charge period, not the refund date. Excludes non-USD charges. Before fees, disputes and taxes; not net profit, bank payouts, or accounting revenue. Test amounts are not real income.</small><p><a href="https://dashboard.stripe.com/test/payments">View test payments in Stripe</a></p></section>';
+ }catch{return '<section><h3>Stripe test collections</h3><p>Report unavailable. No zero balance is assumed.</p><a href="https://dashboard.stripe.com/test/payments">View Stripe directly</a></section>';}
+}
+
 export async function onRequestGet({request,env}){
  if(!new URL(request.url).hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.startsWith("sk_test_")||!env.DB||!request.headers.get("Cf-Access-Jwt-Assertion"))return page("Private preview sign-in required.",403);
  const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/New_York"}).format(new Date());
@@ -45,6 +111,7 @@ export async function onRequestGet({request,env}){
  calendar=cal.ok?"Connected":"Not verified";
  stripe=st.ok?"Sandbox connected":"Not verified";
  const agenda=calendar==="Connected"?await schedule(env):'<section><h3>Today’s appointments</h3><p>Calendar connection not verified. <a href="https://calendly.com/app">Open Calendly</a></p></section>';
+ const [cards,financial]=st.ok?await Promise.all([cardCheck(env),collections(env)]):["<section><h3>Card on file</h3><p>Stripe connection not verified.</p></section>","<section><h3>Stripe test collections</h3><p>Stripe connection not verified.</p></section>"];
  const tile=(label,value,desc,link,text)=>'<div class="tile"><small>'+label+'</small><strong>'+esc(value)+'</strong><small>'+desc+'</small>'+(link?'<br><a href="'+link+'">'+text+'</a>':'')+'</div>';
- return page('<div class="intro"><div class="eyebrow">'+esc(date)+'</div><h2>Your business at a glance.</h2><p>Manage scheduling and payments without another client-record system.</p><a class="button" href="/api/business-desk">Refresh</a></div><div class="grid">'+tile("Calendly",calendar,cal.detail,"https://calendly.com/app","Manage appointments")+tile("Stripe",stripe,st.detail,"https://dashboard.stripe.com/test/dashboard","Open Stripe test dashboard")+tile("Internal booking records",records,"All technical test attempts, not a count of active appointments","/api/reservation-ledger","View test appointments")+tile("Booking attempts requiring review",review,"Local incomplete or uncertain test records","/api/reservation-ledger","Review test ledger")+'</div>'+agenda+'<section><h3>Business tools</h3><div class="grid">'+tile("Schedule","Appointments","Check availability, reschedule or cancel in Calendly.","https://calendly.com/app","Open Calendly")+tile("Payments","Checkout","Use Stripe test mode only; no charge initiated here.","https://dashboard.stripe.com/test/payments","View test payments")+tile("Cancellation policy","Review","First qualifying occurrence waived; later occurrences may incur 50% after manual approval.","/api/reservation-ledger","Open policy calculator")+tile("Financial reporting","Not enabled","Actual collections and refunds will be verified from Stripe, not inferred from reservations.","https://dashboard.stripe.com/test/dashboard","View Stripe test activity")+'</div></section><section><h3>Website &amp; booking</h3><p><a href="/brochure/">Brochure preview</a> · <a href="/api/live-test-calendar">Internal booking test</a> · <a href="/api/owner-access-check">Owner authentication check</a></p></section>');
+ return page('<div class="intro"><div class="eyebrow">'+esc(date)+'</div><h2>Your business at a glance.</h2><p>Manage scheduling and payments without another client-record system.</p><a class="button" href="/api/business-desk">Refresh</a></div><div class="grid">'+tile("Calendly",calendar,cal.detail,"https://calendly.com/app","Manage appointments")+tile("Stripe",stripe,st.detail,"https://dashboard.stripe.com/test/dashboard","Open Stripe test dashboard")+tile("Internal booking records",records,"All technical test attempts, not a count of active appointments","/api/reservation-ledger","View test appointments")+tile("Booking attempts requiring review",review,"Local incomplete or uncertain test records","/api/reservation-ledger","Review test ledger")+'</div>'+agenda+cards+financial+'<section><h3>Business tools</h3><div class="grid">'+tile("Schedule","Appointments","Check availability, reschedule or cancel in Calendly.","https://calendly.com/app","Open Calendly")+tile("Payments","Checkout","Use Stripe test mode only; no charge initiated here.","https://dashboard.stripe.com/test/payments","View test payments")+tile("Cancellation policy","Review","First qualifying occurrence waived; later occurrences may incur 50% after manual approval.","/api/reservation-ledger","Open policy calculator")+tile("Financial reporting","Test totals","See captured and refunded USD test payments above.","https://dashboard.stripe.com/test/dashboard","View Stripe test activity")+'</div></section><section><h3>Website &amp; booking</h3><p><a href="/brochure/">Brochure preview</a> · <a href="/api/live-test-calendar">Internal booking test</a> · <a href="/api/owner-access-check">Owner authentication check</a></p></section>');
 }
