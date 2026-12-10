@@ -153,7 +153,7 @@ test("60-minute confirmation revalidates the test card and reserves at most once
  const origin="https://booking-sandbox.the-tissue-theory.pages.dev";
  const nonce="11223344-5566-4788-8899-001122334455";
  const request=()=>new Request(origin+"/api/internal-rehearsal",{
-  method:"POST",headers:{Origin:origin,Cookie:"__Host-tt-live-csrf="+nonce,"Cf-Access-Jwt-Assertion":"owner"},
+  method:"POST",headers:{Origin:origin,Cookie:"__Host-tt-rehearsal-60-csrf="+nonce,"Cf-Access-Jwt-Assertion":"owner"},
   body:new URLSearchParams({action:"confirm",session:"cs_test_rehearsal",nonce,confirm_test:"yes"}),
  });
  const response=await onRequestPost({request:request(),env});
