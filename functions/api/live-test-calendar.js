@@ -21,6 +21,13 @@ const selectionFor = (calendar,base,enh) => {
  return selected&&(calendar===standardTest||selected.minutes===calendar.minutes)?selected:null;
 };
 const csrfCookie = calendar => calendar===standardTest?"__Host-tt-live-csrf":"__Host-tt-rehearsal-"+calendar.minutes+"-csrf";
+const recoveryCookie = calendar => "__Host-tt-rehearsal-"+calendar.minutes+"-setup";
+const recoveryId = (request,calendar) => {
+ const prefix=recoveryCookie(calendar)+"=";
+ const value=(request.headers.get("Cookie")||"").split(";").map(entry=>entry.trim())
+  .find(entry=>entry.startsWith(prefix))?.slice(prefix.length);
+ return /^cs_test_[A-Za-z0-9]+$/.test(value||"") ? value : null;
+};
 const sandboxEmail="thetissuetheory@gmail.com";
 const page=(s,status=200)=>new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Internal live calendar | The Tissue Theory</title><style>*{box-sizing:border-box}body{background:#f7f2e8;color:#513d30;font:16px/1.5 Georgia,serif;margin:0}main{max-width:880px;margin:25px auto;padding:24px}header{text-align:center;border-bottom:1px solid #b9a487;padding:20px}header img{width:75px;mix-blend-mode:multiply}h1{font-weight:400;text-transform:uppercase;letter-spacing:.12em;font-size:28px}h2,h3{font-weight:400}.muted{color:#726759;font:13px/1.6 system-ui,sans-serif}section{background:#fffdf7;border:1px solid #c8b79c;padding:20px;margin:16px 0}fieldset{border:1px solid #c8b79c;margin:12px 0;padding:12px}select{max-width:100%;font:inherit;padding:8px;margin-top:6px}.times{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:9px}.choice{position:relative;cursor:pointer}.choice input{position:absolute;opacity:0;width:1px;height:1px}.choice span{display:block;text-align:center;border:1px solid #c8b79c;padding:10px}.choice input:checked+span{background:#e8ede3;border-color:#65765e;color:#40573b}.choice input:focus-visible+span{outline:2px solid #a85c45}button{border:0;background:#a85c45;color:white;padding:14px 20px;font:inherit;cursor:pointer}a{color:#874934}@media(max-width:520px){main{padding:16px}section{padding:16px}.times{grid-template-columns:repeat(2,minmax(0,1fr))}}</style></head><body><main><header><img src="/assets/logo.webp" alt=""><h1>The Tissue Theory</h1><p class="muted">Private technical test · Not a massage service</p></header>'+s+'<p class="muted">Technical test only. Confirming a test appointment creates a real calendar entry and may send an email to the business inbox. No payment or massage appointment.</p><a href="/brochure/">Return to website</a> · <a href="/api/booking-test">Simulated full-duration preview</a></main></body></html>',{status,headers:H});
 const dateFmt=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/New_York"});
@@ -68,7 +75,9 @@ function unifiedBooking(request){
   return '<label class="choice"><input type="radio" name="service" value="'+calendar.service+'" '+(calendar.minutes===60?"checked":"")+' required><span><strong>'+
    service.minutes+' minutes</strong><br>'+escapeText(service.name)+'<br><small>$'+service.cents/100+'</small></span></label>';
  }).join("");
- return page('<h2>Reserve your time</h2><p>Choose your session, then find an available time in the private Calendly rehearsal.</p>'+
+ const recovery=rehearsalCalendars.filter(calendar=>recoveryId(request,calendar))
+  .map(calendar=>'<p><a href="'+calendar.path+'?resume=1">Check '+calendar.minutes+'-minute booking status</a></p>').join("");
+ return page('<h2>Reserve your time</h2><p>Choose your session, then find an available time in the private Calendly rehearsal.</p>'+recovery+
   '<form method="get"><section><h3>Session duration</h3><div class="times">'+cards+'</div></section>'+
   '<section><label for="enhancement">Enhancement for 75- and 105-minute sessions</label> <select name="enhancement" id="enhancement">'+
   additions.map((name,index)=>'<option value="'+index+'">'+escapeText(name)+'</option>').join("")+
@@ -90,7 +99,10 @@ export async function onRequestGet({request,env}){
  if(new URL(request.url).pathname===bookingPath)return unifiedBooking(request);
  const calendar=calendarFor(request), uri=eventUri(calendar);
  const params0=new URL(request.url).searchParams;
- if(!params0.has("base")&&!params0.has("session_id")&&!params0.has("slot"))return page(calendar===standardTest?selector():calendar.minutes!==60?rehearsalSelector(calendar):'<h2>60-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p><a href="/api/internal-rehearsal?base=signature&amp;enhancement=">View rehearsal availability</a>');
+ const resume=params0.get("resume")==="1"&&calendar!==standardTest;
+ const requestedSession=resume?recoveryId(request,calendar):params0.get("session_id");
+ if(resume&&!requestedSession)return page('<h2>No saved rehearsal to resume</h2><a href="'+bookingPath+'">Choose a session</a>',404);
+ if(!resume&&!params0.has("base")&&!params0.has("session_id")&&!params0.has("slot"))return page(calendar===standardTest?selector():calendar.minutes!==60?rehearsalSelector(calendar):'<h2>60-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p><a href="/api/internal-rehearsal?base=signature&amp;enhancement=">View rehearsal availability</a>');
  const token=env.CALENDLY_API_TOKEN.trim();
  if(!token||/[^\x21-\x7e]/.test(token))return page("Invalid configuration.",503);
  const get=async path=>{const r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});if(!r.ok)throw Error("Read-only request failed");return r.json();};
@@ -103,15 +115,23 @@ export async function onRequestGet({request,env}){
  if(!Array.isArray(data.collection))return page("Unexpected availability response.",503);
  const slots=[...new Set(data.collection.filter(x=>x.status==="available"&&Number.isFinite(Date.parse(x.start_time))&&Date.parse(x.start_time)>=start.getTime()&&Date.parse(x.start_time)<end.getTime()).map(x=>new Date(x.start_time).toISOString()))].sort();
  const params=new URL(request.url).searchParams;
- const session=params.get("session_id");
+ const session=requestedSession;
  if(session){
  if(!/^cs_test_[A-Za-z0-9]+$/.test(session))return page("Invalid test session.",400);
  const s=await stripe(env,"checkout/sessions/"+session);
+ if(resume&&s.id===session&&s.mode==="setup"&&s.metadata?.purpose===calendar.purpose&&s.status!=="complete")
+  return page('<h2>Appointment not confirmed</h2><p>Card setup has not completed. If you closed Stripe, start a fresh rehearsal.</p><a href="'+bookingPath+'">Choose a session</a>',409);
  if(s.id!==session||s.mode!=="setup"||s.status!=="complete"||s.metadata?.purpose!==calendar.purpose||!/^seti_[A-Za-z0-9]+$/.test(s.setup_intent||""))return page("Test authorization not verified.",409);
  const si=await stripe(env,"setup_intents/"+s.setup_intent);
  if(si.id!==s.setup_intent||si.status!=="succeeded"||si.customer!==s.customer||si.metadata?.purpose!==calendar.purpose||si.metadata?.slot!==s.metadata.slot||!/^pm_[A-Za-z0-9]+$/.test(si.payment_method||""))return page("Test authorization not verified.",409);
  const m=selectionFor(calendar,s.metadata.demo_base,s.metadata.demo_enhancement==="none"?"":s.metadata.demo_enhancement);
  if(!m||si.metadata?.demo_base!==s.metadata.demo_base||si.metadata?.demo_enhancement!==s.metadata.demo_enhancement)return page("Test service selection not verified. Start a new test.",409);
+ if(resume){
+  const table=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(calendar.table).first();
+  const existing=table?await env.DB.prepare(`SELECT status FROM ${calendar.table} WHERE setup_id=?`).bind(si.id).first():null;
+  if(existing?.status==="confirmed")return page('<h2>Internal test appointment confirmed</h2><p>Your appointment was already recorded. Due at booking: $0.</p><a href="'+bookingPath+'">Return to booking</a>');
+  if(existing)return page('<h2>Appointment requires review</h2><p>The booking result needs to be checked in Business Desk. A repeat submission is blocked.</p><a href="/api/reservation-ledger">Open the reservation ledger</a>',409);
+ }
  const stillAvailable=slots.includes(s.metadata.slot);
  const nonce=crypto.randomUUID();
  const form=stillAvailable?'<form method="post" action="'+calendar.path+'"><input type="hidden" name="action" value="confirm"><input type="hidden" name="session" value="'+session+'"><input type="hidden" name="nonce" value="'+nonce+'"><p><label><input type="checkbox" name="confirm_test" value="yes" required> Create a real '+calendar.minutes+'-minute internal technical test calendar entry and send any standard confirmation to the business inbox. No massage or payment.</label></p><button>Confirm internal test appointment</button></form>':'<p>Choose a new time before booking.</p>';
@@ -180,7 +200,12 @@ export async function onRequestPost({request,env}){
  stage="Stripe customer";const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Internal technical test"},"tt-live-customer-"+nonce);
  stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd",...questionMetadata,"allowed_payment_method_types[0]":"card",...(calendar!==standardTest?{"wallet_options[link][display]":"never"}:{}),customer:c.id,"metadata[purpose]":calendar.purpose,"metadata[slot]":slot,"metadata[demo_base]":m.base,"metadata[demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][demo_base]":m.base,"setup_intent_data[metadata][demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][purpose]":calendar.purpose,"setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
  stage="Checkout redirect";const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
- return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+ const headers={Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"};
+ if(calendar!==standardTest){
+  if(!/^cs_test_[A-Za-z0-9]+$/.test(s.id||""))throw Error("Invalid test session");
+  headers["Set-Cookie"]=recoveryCookie(calendar)+"="+s.id+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600";
+ }
+ return new Response(null,{status:303,headers});
  }catch(e){return page("<h2>Test card setup diagnostic</h2><p>Failed at: "+stage+"</p><p>"+(e.safe||"No additional safe error details")+"</p><p>No appointment or payment created.</p><a href=\""+calendar.path+"\">Retry test</a>",503);}
 }
 async function confirmInternal(env,session,calendar){

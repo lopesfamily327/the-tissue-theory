@@ -281,3 +281,29 @@ test("cancellation policy uses elapsed 24-hour notice and waives the first quali
  }
  assert.equal(cancellationDecision("__proto__","no_show","repeat"),null);
 });
+
+test("abandoned rehearsal recovery reports incomplete setup without creating an appointment", async t => {
+ const {onRequestGet}=await import("../functions/api/internal-rehearsal.js");
+ const {rehearsalCalendar}=await import("../functions/_shared/internal-rehearsal-calendar.js");
+ const origin="https://booking-sandbox.the-tissue-theory.pages.dev";
+ const uri="https://api.calendly.com/event_types/"+rehearsalCalendar.id;
+ const session="cs_test_abandoned";
+ let writes=0;
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  if(options.method==="POST")writes++;
+  if(url.endsWith("/users/me"))return Response.json({resource:{uri:"https://api.calendly.com/users/a02cbff4-f890-486c-b68a-1a74a718b843"}});
+  if(url===uri)return Response.json({resource:{uri,active:true,secret:true,duration:60,is_paid:false,
+   locations:[{kind:"physical",location:rehearsalCalendar.location}]}});
+  if(url.includes("event_type_available_times?"))return Response.json({collection:[]});
+  assert.equal(url,"https://api.stripe.com/v1/checkout/sessions/"+session);
+  return Response.json({id:session,livemode:false,mode:"setup",status:"open",metadata:{purpose:"internal-60-minute-rehearsal"}});
+ });
+ const request=new Request(origin+"/api/internal-rehearsal?resume=1",{
+  headers:{"Cf-Access-Jwt-Assertion":"owner",Cookie:"__Host-tt-rehearsal-60-setup="+session},
+ });
+ const env={DB:{},STRIPE_SECRET_KEY:"sk_test_example",CALENDLY_API_TOKEN:"test-token"};
+ const response=await onRequestGet({request,env});
+ assert.equal(response.status,409);
+ assert.match(await response.text(),/Appointment not confirmed/);
+ assert.equal(writes,0);
+});

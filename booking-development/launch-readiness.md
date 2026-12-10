@@ -25,3 +25,10 @@ node --experimental-default-type=module --test booking-development/test.mjs
 - Connect confirmed full-duration appointments to owner checkout and persisted cancellation review. Verify client history, first-incident waiver, fee calculation and manual approval. Demonstrate no duplicate or competing session and cancellation payments. Reconcile Stripe totals with appointment records and document refund and dispute handling.
 - Review least-privilege access, log redaction, data retention and production environment isolation. Rehearsal records have fictional identity only. Record Stripe and Calendly test results without card details or health information.
 - Collect explicit launch approval before enabling real services, live credentials or production booking. Keep the coming-soon site as the rollback target, and pause booking if reconciliation or notifications fail.
+
+## Launch rehearsal status
+
+- The owner-only 60-minute workflow has been verified through Calendly, Stripe Sandbox card setup, separate notification delivery checks, and one simulated $100 checkout. The 105-minute workflow has been verified through a confirmed appointment with $0 due at booking.
+- Calendly returned HTTP 429 on the 75- and 90-minute appointment writes. Keep the original attempts locked. Reconcile within Calendly and use a fresh slot if further testing is required.
+- Same-browser recovery can reopen a recent sandbox setup for an hour. An incomplete setup shows that the appointment is unconfirmed. Completed setup still requires appointment confirmation; there is no automatic scheduling from the recovery page.
+- Verify the rehearsal on a narrow screen, confirm intake question delivery into the Calendly appointment, and test real recovery and notification behavior as part of the final consolidated pass. Owner-only middleware, fictional recipient addresses and test Stripe mode remain in force. Production publication requires explicit approval.
