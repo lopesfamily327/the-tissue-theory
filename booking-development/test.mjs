@@ -139,6 +139,7 @@ test("60-minute confirmation revalidates the test card and reserves at most once
  });
  const env={CALENDLY_API_TOKEN:"test-token",STRIPE_SECRET_KEY:"sk_test_example",DB:{
   prepare(sql){
+   if(sql.includes("sqlite_master"))return {first:async()=>null};
    assert.match(sql,/internal_rehearsal_bookings/);
    const stmt={
     bind:()=>stmt,
@@ -324,4 +325,15 @@ test("intake maps to configured Calendly positions and blocks unknown required f
  ]);
  assert.equal(rehearsalIntake([{...first,name:"Unexpected required field"}],metadata,"sandbox@example.com"),null);
  assert.equal(rehearsalIntake([first],{...metadata,policy:"missing"},"sandbox@example.com"),null);
+});
+
+
+test("Calendly cooldown accepts only a bounded future Retry-After", async () => {
+ const {calendlyRetryAt}=await import("../functions/_shared/calendly-cooldown.js");
+ const now=Date.parse("2026-12-10T20:00:00Z");
+ assert.equal(calendlyRetryAt("180",now),now+180000);
+ assert.equal(calendlyRetryAt("Thu, 10 Dec 2026 20:05:00 GMT",now),now+300000);
+ for(const value of [null,"","0","garbage","999999999999999","Thu, 10 Dec 2026 19:55:00 GMT"]){
+  assert.equal(calendlyRetryAt(value,now),null);
+ }
 });

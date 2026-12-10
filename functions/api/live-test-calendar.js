@@ -1,5 +1,6 @@
 // Internal test only. Explicit confirmation creates one technical calendar event; never charges.
 import {rehearsalIntake,sandboxGoals} from "../_shared/rehearsal-intake.js";
+import {calendlyRetryAt,currentCalendlyCooldown,rememberCalendlyCooldown} from "../_shared/calendly-cooldown.js";
 import {services} from "../_shared/service-catalog.js";
 import {matchesRehearsalCalendar,rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 
@@ -55,6 +56,13 @@ function rehearsalSelector(calendar){
  return '<h2>'+calendar.minutes+'-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p>'+
   '<form method="get"><input type="hidden" name="base" value="'+base+'">'+choices+
   '<button>View rehearsal availability</button></form>';
+}
+
+function pausedByCalendly(retryAt){
+ const eastern=new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"});
+ return page("<h2>Calendly booking temporarily paused</h2><p>Calendly asked us to wait until "+
+  eastern.format(retryAt)+" Eastern before sending another booking. No appointment was made by this request.</p>"+
+  '<a href="/api/booking-rehearsal">Return to booking</a>',503);
 }
 
 const bookingPath="/api/booking-rehearsal";
@@ -197,6 +205,10 @@ export async function onRequestPost({request,env}){
  if(Date.parse(slot)<start.getTime()||Date.parse(slot)>=end.getTime())return page("Choose a fresh test time.",409);
  stage="Calendly availability";const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
  if(!Array.isArray(data.collection)||!data.collection.some(x=>x.status==="available"&&Number.isFinite(Date.parse(x.start_time))&&new Date(x.start_time).toISOString()===slot))return page("Time unavailable. Choose another test time.",409);
+ if(calendar!==standardTest){
+ const paused=await currentCalendlyCooldown(env.DB);
+ if(paused)return pausedByCalendly(paused);
+ }
  stage="Stripe customer";const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Internal technical test"},"tt-live-customer-"+nonce);
  stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd",...questionMetadata,"allowed_payment_method_types[0]":"card",...(calendar!==standardTest?{"wallet_options[link][display]":"never"}:{}),customer:c.id,"metadata[purpose]":calendar.purpose,"metadata[slot]":slot,"metadata[demo_base]":m.base,"metadata[demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][demo_base]":m.base,"setup_intent_data[metadata][demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][purpose]":calendar.purpose,"setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
  stage="Checkout redirect";const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
@@ -240,13 +252,26 @@ async function confirmInternal(env,session,calendar){
  if(Date.parse(slot)<start.getTime()||Date.parse(slot)>=end.getTime())return page("Choose a fresh test time.",409);
  const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
  if(!Array.isArray(data.collection)||!data.collection.some(x=>x.status==="available"&&Number.isFinite(Date.parse(x.start_time))&&new Date(x.start_time).toISOString()===slot))return page("Selected time unavailable. No appointment created.",409);
+ if(calendar!==standardTest){
+ const paused=await currentCalendlyCooldown(env.DB);
+ if(paused)return pausedByCalendly(paused);
+ }
  stage="Duplicate prevention";
  const lock=await env.DB.prepare(`INSERT OR IGNORE INTO ${calendar.table}(setup_id,slot,status) VALUES(?,?,'submitting')`).bind(si.id,slot).run();
  if(lock.meta?.changes!==1)return page("Test already attempted. No duplicate submitted.",409);
  stage="Calendly booking";
  try{
  const r=await fetch("https://api.calendly.com/invitees",{method:"POST",redirect:"manual",headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({event_type:uri,start_time:slot,invitee:{name:"Internal Technical Test",email,timezone:"America/New_York"},location:{kind:"physical",location},...(answers.length?{questions_and_answers:answers}:{})})});
- if(r.status!==201){await env.DB.prepare(`UPDATE ${calendar.table} SET status='needs_review' WHERE setup_id=?`).bind(si.id).run();return page("Calendly returned HTTP "+r.status+". Check Calendly before retrying; duplicate protection is active.",503);}
+ if(r.status!==201){
+ await env.DB.prepare(`UPDATE ${calendar.table} SET status='needs_review' WHERE setup_id=?`).bind(si.id).run();
+ if(r.status===429){
+  const retryAt=calendlyRetryAt(r.headers.get("Retry-After"));
+  await rememberCalendlyCooldown(env.DB,retryAt);
+  const message=retryAt?"Calendly provided a retry window. Further rehearsal submissions are paused until it passes.":"Calendly did not provide a retry time.";
+  return page("<h2>Calendly rate limit reached</h2><p>"+message+"</p><p>This attempt is locked. Verify its status in the ledger before choosing a new time.</p>",503);
+ }
+ return page("Calendly returned HTTP "+r.status+". Check Calendly before retrying; duplicate protection is active.",503);
+ }
  const x=(await r.json()).resource;
  if(x?.status!=="active"||x.email!==email||!/^https:\/\/api\.calendly\.com\/scheduled_events\/[A-Za-z0-9-]+$/.test(x.event||"")||typeof x.uri!=="string"||!x.uri.startsWith(x.event+"/invitees/"))throw Error("Unexpected confirmation");
  const intakeVerified=answers.length>0&&answers.every(expected=>x.questions_and_answers?.some(actual=>
