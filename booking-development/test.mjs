@@ -71,3 +71,95 @@ test("the 60-minute rehearsal is pinned to the hidden unpaid technical event", a
   {locations:[]},{locations:[{kind:"physical",location:"Unexpected location"}]},
  ]) assert.equal(matchesRehearsalCalendar({...event,...changed}),false);
 });
+
+
+test("60-minute calendar reads only its own hidden event and stops while inactive", async (t) => {
+ const { onRequestGet } = await import("../functions/api/internal-rehearsal.js");
+ const { rehearsalCalendar } = await import("../functions/_shared/internal-rehearsal-calendar.js");
+ const uri = "https://api.calendly.com/event_types/" + rehearsalCalendar.id;
+ const requested = [];
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  requested.push(url);
+  assert.equal(options.method,undefined);
+  if(url.endsWith("/users/me"))return Response.json({resource:{
+   uri:"https://api.calendly.com/users/a02cbff4-f890-486c-b68a-1a74a718b843",
+  }});
+  assert.equal(url,uri);
+  return Response.json({resource:{uri,duration:60,active:false,secret:true,is_paid:false}});
+ });
+ const response = await onRequestGet({
+  request:new Request("https://booking-sandbox.the-tissue-theory.pages.dev/api/internal-rehearsal?base=signature&enhancement=",{
+   headers:{"Cf-Access-Jwt-Assertion":"test middleware already verified owner"},
+  }),
+  env:{DB:{},CALENDLY_API_TOKEN:"test-token",STRIPE_SECRET_KEY:"sk_test_example"},
+ });
+ assert.equal(response.status,409);
+ assert.match(await response.text(),/required hidden, active, unpaid state/);
+ assert.equal(requested.length,2);
+});
+
+test("60-minute confirmation revalidates the test card and reserves at most once", async (t) => {
+ const { onRequestPost } = await import("../functions/api/internal-rehearsal.js");
+ const { rehearsalCalendar } = await import("../functions/_shared/internal-rehearsal-calendar.js");
+ const slot = new Date(Date.now()+3*86400000).toISOString();
+ const uri = "https://api.calendly.com/event_types/"+rehearsalCalendar.id;
+ const metadata = {purpose:"internal-60-minute-rehearsal",slot,demo_base:"signature",demo_enhancement:"none"};
+ let created = 0;
+ let status = null;
+ const event = "https://api.calendly.com/scheduled_events/test-event";
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  if(url.endsWith("/checkout/sessions/cs_test_rehearsal"))return Response.json({
+   id:"cs_test_rehearsal",livemode:false,mode:"setup",status:"complete",setup_intent:"seti_test",customer:"cus_test",metadata,
+  });
+  if(url.endsWith("/setup_intents/seti_test"))return Response.json({
+   id:"seti_test",livemode:false,status:"succeeded",customer:"cus_test",payment_method:"pm_test",metadata,
+  });
+  if(url.endsWith("/payment_methods/pm_test"))return Response.json({
+   id:"pm_test",livemode:false,customer:"cus_test",type:"card",
+  });
+  if(url.endsWith("/users/me"))return Response.json({resource:{
+   uri:"https://api.calendly.com/users/a02cbff4-f890-486c-b68a-1a74a718b843",
+  }});
+  if(url===uri)return Response.json({resource:{
+   uri,active:true,secret:true,duration:60,is_paid:false,
+   locations:[{kind:"physical",location:rehearsalCalendar.location}],
+  }});
+  if(url.includes("event_type_available_times?"))return Response.json({collection:[{status:"available",start_time:slot}]});
+  assert.equal(url,"https://api.calendly.com/invitees");
+  assert.equal(options.method,"POST");
+  const payload=JSON.parse(options.body);
+  assert.equal(payload.event_type,uri);
+  assert.equal(payload.start_time,slot);
+  created++;
+  return Response.json({resource:{
+   status:"active",email:payload.invitee.email,event,uri:event+"/invitees/test-invitee",
+  }},{status:201});
+ });
+ const env={CALENDLY_API_TOKEN:"test-token",STRIPE_SECRET_KEY:"sk_test_example",DB:{
+  prepare(sql){
+   assert.match(sql,/internal_rehearsal_bookings/);
+   const stmt={
+    bind:()=>stmt,
+    first:async()=>status&&{status},
+    run:async()=>{
+     if(sql.startsWith("INSERT")){status="submitting";return {meta:{changes:1}};}
+     if(sql.startsWith("UPDATE"))status="confirmed";
+     return {meta:{changes:1}};
+    },
+   };
+   return stmt;
+  },
+ }};
+ const origin="https://booking-sandbox.the-tissue-theory.pages.dev";
+ const nonce="11223344-5566-4788-8899-001122334455";
+ const request=()=>new Request(origin+"/api/internal-rehearsal",{
+  method:"POST",headers:{Origin:origin,Cookie:"__Host-tt-live-csrf="+nonce,"Cf-Access-Jwt-Assertion":"owner"},
+  body:new URLSearchParams({action:"confirm",session:"cs_test_rehearsal",nonce,confirm_test:"yes"}),
+ });
+ const response=await onRequestPost({request:request(),env});
+ assert.equal(response.status,200);
+ assert.match(await response.text(),/Internal test appointment confirmed/);
+ const replay=await onRequestPost({request:request(),env});
+ assert.equal(replay.status,409);
+ assert.equal(created,1);
+});
