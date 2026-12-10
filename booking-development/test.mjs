@@ -238,3 +238,31 @@ test("each additional duration pins its own hidden event, option and booking led
   }
  }
 });
+
+test("unified rehearsal routes to the selected duration and sanitizes enhancement input", async () => {
+ const {onRequestGet}=await import("../functions/api/booking-rehearsal.js");
+ const origin="https://booking-sandbox.the-tissue-theory.pages.dev";
+ const context=query=>({
+  request:new Request(origin+"/api/booking-rehearsal"+query,{headers:{"Cf-Access-Jwt-Assertion":"owner"}}),
+  env:{DB:{},STRIPE_SECRET_KEY:"sk_test_example",CALENDLY_API_TOKEN:"test-token"},
+ });
+ const home=await onRequestGet(context(""));
+ const html=await home.text();
+ for(const duration of [60,75,90,105])assert.match(html,new RegExp(duration+" minutes"));
+ const expected=[
+  ["signature","/api/internal-rehearsal","signature",""],
+  ["signature_plus","/api/internal-rehearsal-75","signature","3"],
+  ["extended","/api/internal-rehearsal-90","extended",""],
+  ["extended_plus","/api/internal-rehearsal-105","extended","3"],
+ ];
+ for(const [service,path,base,enhancement] of expected){
+  const response=await onRequestGet(context("?service="+service+"&enhancement=3"));
+  assert.equal(response.status,303);
+  const target=new URL(response.headers.get("Location"));
+  assert.equal(target.origin,origin);
+  assert.equal(target.pathname,path);
+  assert.equal(target.searchParams.get("base"),base);
+  assert.equal(target.searchParams.get("enhancement"),enhancement);
+ }
+ assert.equal((await onRequestGet(context("?service=extended_plus&enhancement=other"))).status,400);
+});

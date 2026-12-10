@@ -1,4 +1,5 @@
 // Internal test only. Explicit confirmation creates one technical calendar event; never charges.
+import {services} from "../_shared/service-catalog.js";
 import {matchesRehearsalCalendar,rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"};
@@ -20,7 +21,7 @@ const selectionFor = (calendar,base,enh) => {
  return selected&&(calendar===standardTest||selected.minutes===calendar.minutes)?selected:null;
 };
 const sandboxEmail="thetissuetheory@gmail.com";
-const page=(s,status=200)=>new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Internal live calendar | The Tissue Theory</title><style>*{box-sizing:border-box}body{background:#f7f2e8;color:#513d30;font:16px/1.5 Georgia,serif;margin:0}main{max-width:880px;margin:25px auto;padding:24px}header{text-align:center;border-bottom:1px solid #b9a487;padding:20px}header img{width:75px;mix-blend-mode:multiply}h1{font-weight:400;text-transform:uppercase;letter-spacing:.12em;font-size:28px}h2,h3{font-weight:400}.muted{color:#726759;font:13px/1.6 system-ui,sans-serif}section{background:#fffdf7;border:1px solid #c8b79c;padding:20px;margin:16px 0}.times{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:9px}.choice{position:relative;cursor:pointer}.choice input{position:absolute;opacity:0;width:1px;height:1px}.choice span{display:block;text-align:center;border:1px solid #c8b79c;padding:10px}.choice input:checked+span{background:#e8ede3;border-color:#65765e;color:#40573b}.choice input:focus-visible+span{outline:2px solid #a85c45}button{border:0;background:#a85c45;color:white;padding:14px 20px;font:inherit;cursor:pointer}a{color:#874934}</style></head><body><main><header><img src="/assets/logo.webp" alt=""><h1>The Tissue Theory</h1><p class="muted">Private technical test · Not a massage service</p></header>'+s+'<p class="muted">Technical test only. Confirming a test appointment creates a real calendar entry and may send an email to the business inbox. No payment or massage appointment.</p><a href="/brochure/">Return to website</a> · <a href="/api/booking-test">Simulated full-duration preview</a></main></body></html>',{status,headers:H});
+const page=(s,status=200)=>new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Internal live calendar | The Tissue Theory</title><style>*{box-sizing:border-box}body{background:#f7f2e8;color:#513d30;font:16px/1.5 Georgia,serif;margin:0}main{max-width:880px;margin:25px auto;padding:24px}header{text-align:center;border-bottom:1px solid #b9a487;padding:20px}header img{width:75px;mix-blend-mode:multiply}h1{font-weight:400;text-transform:uppercase;letter-spacing:.12em;font-size:28px}h2,h3{font-weight:400}.muted{color:#726759;font:13px/1.6 system-ui,sans-serif}section{background:#fffdf7;border:1px solid #c8b79c;padding:20px;margin:16px 0}fieldset{border:1px solid #c8b79c;margin:12px 0;padding:12px}select{max-width:100%;font:inherit;padding:8px;margin-top:6px}.times{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:9px}.choice{position:relative;cursor:pointer}.choice input{position:absolute;opacity:0;width:1px;height:1px}.choice span{display:block;text-align:center;border:1px solid #c8b79c;padding:10px}.choice input:checked+span{background:#e8ede3;border-color:#65765e;color:#40573b}.choice input:focus-visible+span{outline:2px solid #a85c45}button{border:0;background:#a85c45;color:white;padding:14px 20px;font:inherit;cursor:pointer}a{color:#874934}@media(max-width:520px){main{padding:16px}section{padding:16px}.times{grid-template-columns:repeat(2,minmax(0,1fr))}}</style></head><body><main><header><img src="/assets/logo.webp" alt=""><h1>The Tissue Theory</h1><p class="muted">Private technical test · Not a massage service</p></header>'+s+'<p class="muted">Technical test only. Confirming a test appointment creates a real calendar entry and may send an email to the business inbox. No payment or massage appointment.</p><a href="/brochure/">Return to website</a> · <a href="/api/booking-test">Simulated full-duration preview</a></main></body></html>',{status,headers:H});
 const dateFmt=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/New_York"});
 const timeFmt=new Intl.DateTimeFormat("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/New_York"});
 
@@ -47,8 +48,45 @@ function rehearsalSelector(calendar){
   '<button>View rehearsal availability</button></form>';
 }
 
+const bookingPath="/api/booking-rehearsal";
+const sandboxGoals={none:"Prefer not to answer",relaxation:"General relaxation",mobility:"General mobility"};
+
+function unifiedBooking(request){
+ const url=new URL(request.url);
+ if(url.searchParams.has("service")){
+  const calendar=rehearsalCalendars.find(item=>item.service===url.searchParams.get("service"));
+  const enhancement=url.searchParams.get("enhancement");
+  if(!calendar||!["0","1","2","3"].includes(enhancement))return page('<h2>Choose a valid session</h2><a href="'+bookingPath+'">Back to session selection</a>',400);
+  const target=new URL(calendar.path,url.origin);
+  target.searchParams.set("base",calendar.minutes<90?"signature":"extended");
+  target.searchParams.set("enhancement",calendar.service.endsWith("_plus")?enhancement:"");
+  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store"}});
+ }
+ const cards=rehearsalCalendars.map(calendar=>{
+  const service=services[calendar.service];
+  return '<label class="choice"><input type="radio" name="service" value="'+calendar.service+'" '+(calendar.minutes===60?"checked":"")+' required><span><strong>'+
+   service.minutes+' minutes</strong><br>'+escapeText(service.name)+'<br><small>$'+service.cents/100+'</small></span></label>';
+ }).join("");
+ return page('<h2>Reserve your time</h2><p>Choose your session, then find an available time in the private Calendly rehearsal.</p>'+
+  '<form method="get"><section><h3>Session duration</h3><div class="times">'+cards+'</div></section>'+
+  '<section><label for="enhancement">Enhancement for 75- and 105-minute sessions</label> <select name="enhancement" id="enhancement">'+
+  additions.map((name,index)=>'<option value="'+index+'">'+escapeText(name)+'</option>').join("")+
+  '</select></section><button>View available times</button></form>');
+}
+
+function rehearsalQuestions(){
+ return '<fieldset><legend>Fictional client details</legend>'+
+  '<p>Test Client · sandbox@example.com · 202-555-0142</p>'+
+  '<p><label for="first-visit">Is this your first visit?</label> <select name="first_visit" id="first-visit" required><option value="yes">Yes</option><option value="no">No</option></select></p>'+
+  '<p><label for="goal">What are your main goals for this session?</label> <select name="goal" id="goal">'+
+  Object.entries(sandboxGoals).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join("")+
+  '</select></p><p class="muted">Use fictional answers and omit sensitive medical details.</p>'+
+  '<p><label><input type="checkbox" name="policy" value="yes" required> I agree to provide at least 24 hours’ notice. The first late cancellation or missed appointment is waived. Subsequent occurrences may incur 50% of the scheduled session price.</label></p></fieldset>';
+}
+
 export async function onRequestGet({request,env}){
  if(!new URL(request.url).hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.startsWith("sk_test_")||!env.DB||!env.CALENDLY_API_TOKEN||!request.headers.get("Cf-Access-Jwt-Assertion"))return page("Private preview sign-in required.",403);
+ if(new URL(request.url).pathname===bookingPath)return unifiedBooking(request);
  const calendar=calendarFor(request), uri=eventUri(calendar);
  const params0=new URL(request.url).searchParams;
  if(!params0.has("base")&&!params0.has("session_id")&&!params0.has("slot"))return page(calendar===standardTest?selector():calendar.minutes!==60?rehearsalSelector(calendar):'<h2>60-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p><a href="/api/internal-rehearsal?base=signature&amp;enhancement=">View rehearsal availability</a>');
@@ -83,7 +121,7 @@ export async function onRequestGet({request,env}){
  const choice=params.get("slot");
  if(choice){if(!slots.includes(choice))return page('<h2>Time unavailable</h2><p>Choose a fresh test time.</p><a href="'+calendar.path+'">Refresh available times</a>',409);
  const nonce=crypto.randomUUID();
- return new Response(page('<h2>Test time verified</h2>'+summary(m,calendar)+'<section><h3>'+dateFmt.format(new Date(choice))+'</h3><p>'+timeFmt.format(new Date(choice))+' Eastern · '+calendar.minutes+'-minute technical test</p><p>Calendly availability rechecked successfully. No appointment has been reserved.</p><form method="post">'+hidden(m)+'<input type="hidden" name="slot" value="'+choice+'"><input type="hidden" name="nonce" value="'+nonce+'"><p><label><input type="checkbox" name="consent" value="yes" required> I authorize saving a fictional Stripe test card only. No payment or appointment is created.</label></p><button>Continue to secure test card setup</button></form></section><a href="'+calendar.path+'">Choose another time</a>').body,{headers:{...H,"Set-Cookie":"__Host-tt-live-csrf="+nonce+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900"}});}
+ return new Response(page('<h2>Test time verified</h2>'+summary(m,calendar)+'<section><h3>'+dateFmt.format(new Date(choice))+'</h3><p>'+timeFmt.format(new Date(choice))+' Eastern · '+calendar.minutes+'-minute technical test</p><p>Calendly availability rechecked successfully. No appointment has been reserved.</p><form method="post">'+hidden(m)+'<input type="hidden" name="slot" value="'+choice+'"><input type="hidden" name="nonce" value="'+nonce+'">'+(calendar===standardTest?"":rehearsalQuestions())+'<p><label><input type="checkbox" name="consent" value="yes" required> I authorize saving a fictional Stripe test card only. No payment or appointment is created.</label></p><button>Continue to secure test card setup</button></form></section><a href="'+calendar.path+'">Choose another time</a>').body,{headers:{...H,"Set-Cookie":"__Host-tt-live-csrf="+nonce+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900"}});}
  const groups=new Map();for(const s of slots){const day=dateFmt.format(new Date(s));if(!groups.has(day))groups.set(day,[]);groups.get(day).push(s);}
  const cards=[...groups].map(([day,times])=>'<section><h3>'+day+'</h3><div class="times">'+times.map(s=>'<label class="choice"><input type="radio" name="slot" value="'+s+'" required><span>'+timeFmt.format(new Date(s))+'</span></label>').join("")+'</div></section>').join("");
  return page('<h2>Choose a live test time</h2>'+summary(m,calendar)+'<p>Actual Calendly availability for the hidden '+calendar.minutes+'-minute technical event. All times Eastern.</p><p class="muted">'+slots.length+' available times returned · six-day future window</p>'+ (slots.length?'<form method="get">'+hidden(m)+cards+'<button>Verify selected test time</button></form>':'<p>No available times returned.</p>'));
@@ -119,6 +157,16 @@ export async function onRequestPost({request,env}){
  if(!/^[0-9a-f-]{36}$/.test(nonce||"")||nonce!==cookie||f.get("consent")!=="yes"||typeof slot!=="string"||!Number.isFinite(Date.parse(slot))||new Date(slot).toISOString()!==slot)return page("Invalid or expired test selection.",400);
  const m=selectionFor(calendar,f.get("base"),f.get("enhancement"));
  if(!m)return page("Invalid example session.",400);
+ const questionMetadata={};
+ if(calendar!==standardTest){
+  const visit=f.get("first_visit"),goal=f.get("goal");
+  if(!["yes","no"].includes(visit)||typeof goal!=="string"||!Object.hasOwn(sandboxGoals,goal)||f.get("policy")!=="yes")return page("Complete the fictional client details and cancellation agreement.",400);
+  Object.assign(questionMetadata,{
+   "setup_intent_data[metadata][first_visit]":visit,
+   "setup_intent_data[metadata][demo_goal]":goal,
+   "setup_intent_data[metadata][policy]":"accepted",
+  });
+ }
  const token=env.CALENDLY_API_TOKEN.trim();
  const get=async path=>{const r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});if(!r.ok){const e=new Error("Calendar request failed");e.safe="HTTP "+r.status;throw e;}return r.json();};
  stage="Calendly account";const account=await get("users/me");stage="Calendly event";const event=(await get("event_types/"+calendar.id)).resource;
@@ -128,7 +176,7 @@ export async function onRequestPost({request,env}){
  stage="Calendly availability";const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
  if(!Array.isArray(data.collection)||!data.collection.some(x=>x.status==="available"&&Number.isFinite(Date.parse(x.start_time))&&new Date(x.start_time).toISOString()===slot))return page("Time unavailable. Choose another test time.",409);
  stage="Stripe customer";const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Internal technical test"},"tt-live-customer-"+nonce);
- stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",...(calendar!==standardTest?{"wallet_options[link][display]":"never"}:{}),customer:c.id,"metadata[purpose]":calendar.purpose,"metadata[slot]":slot,"metadata[demo_base]":m.base,"metadata[demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][demo_base]":m.base,"setup_intent_data[metadata][demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][purpose]":calendar.purpose,"setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
+ stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd",...questionMetadata,"allowed_payment_method_types[0]":"card",...(calendar!==standardTest?{"wallet_options[link][display]":"never"}:{}),customer:c.id,"metadata[purpose]":calendar.purpose,"metadata[slot]":slot,"metadata[demo_base]":m.base,"metadata[demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][demo_base]":m.base,"setup_intent_data[metadata][demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][purpose]":calendar.purpose,"setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
  stage="Checkout redirect";const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
  }catch(e){return page("<h2>Test card setup diagnostic</h2><p>Failed at: "+stage+"</p><p>"+(e.safe||"No additional safe error details")+"</p><p>No appointment or payment created.</p><a href=\""+calendar.path+"\">Retry test</a>",503);}
