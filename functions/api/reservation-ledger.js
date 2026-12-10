@@ -1,3 +1,5 @@
+import {cancellationDecision,classifyCancellation} from "../_shared/cancellation-policy.js";
+import {services} from "../_shared/service-catalog.js";
 import {rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 // Read-only dashboard, dedicated sandbox records only. No payment or scheduling mutations.
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'"};
@@ -49,6 +51,10 @@ async function internalAppointments(env){
  }
  when=fmt.format(new Date(e.start_time))+" ET";
  state=v.status==="canceled"||e.status==="canceled"?"Cancelled in Calendly":v.status==="active"&&e.status==="active"?(moved?"Rescheduled · confirmed in Calendly":"Confirmed in Calendly"):"Unknown Calendly status";
+ if(state==="Cancelled in Calendly"){
+  const notice=classifyCancellation(e.start_time,v.cancellation?.created_at||e.cancellation?.created_at);
+  if(notice)state+=notice==="timely_cancel"?" · 24 hours or more notice":" · Less than 24 hours notice";
+ }
  if(v.rescheduled===true&&!v.new_invitee)state="Rescheduled — replacement not available";
  break;
  }
@@ -68,11 +74,12 @@ export async function onRequestGet({request,env}){
  if(!request.headers.get("Cf-Access-Jwt-Assertion"))return page("Private preview sign-in required.",403);
  const q=new URL(request.url).searchParams;
  const service=q.get("service")||"signature",event=q.get("event")||"late_cancel",prior=q.get("prior")||"unknown";
- const prices={signature:10000,signature_plus:12500,extended:14500,extended_plus:17000};
- const valid=Object.hasOwn(prices,service)&&["timely_cancel","late_cancel","no_show"].includes(event)&&["unknown","first","repeat"].includes(prior);
- const fee=valid&&event!=="timely_cancel"&&prior==="repeat"?prices[service]/2:0;
+ const prices=Object.fromEntries(Object.entries(services).map(([key,item])=>[key,item.cents]));
+ const assessment=cancellationDecision(service,event,prior);
  const radio=(n,v,label,checked)=>'<label><input type="radio" name="'+n+'" value="'+v+'" '+(checked?'checked':'')+' required> '+label+'</label>';
- const result=!q.has("service")?"":!valid?'<p>Invalid example selection.</p>':'<div class="review-result"><strong>'+ (event==="timely_cancel"?"No fee: timely cancellation":prior==="unknown"?"Review history first":prior==="first"?"First qualifying occurrence: waive":"Proposed fee: "+money(fee))+'</strong><p>'+ (event!=="timely_cancel"&&prior==="unknown"?"Verify previous qualifying occurrences before deciding.":fee?"Owner approval and verified card consent required before any future charge.":"No charge proposed for this example.")+'</p><small>Simulation only. No review saved and no card charged.</small></div>';
+ const labels={timely:"No fee for timely cancellation",verify_history:"Review history first",waive:"First qualifying occurrence waived",review_fee:"Proposed fee "+money(assessment?.cents)};
+ const details={timely:"No charge proposed for this example.",verify_history:"Verify previous qualifying occurrences before deciding.",waive:"No charge proposed for this example.",review_fee:"Verify card consent and obtain owner approval before any future charge."};
+ const result=!q.has("service")?"":!assessment?'<p>Invalid example selection.</p>':'<div class="review-result"><strong>'+labels[assessment.decision]+'</strong><p>'+details[assessment.decision]+'</p><small>Simulation only. No review saved and no card charged.</small></div>';
  const calculator='<section style="margin-top:16px"><h3>Cancellation review practice</h3><p>Use hypothetical cases only. This tool does not determine actual client history or submit charges.</p><form method="get" action="/api/reservation-ledger"><fieldset><legend>Session reserved</legend>'+Object.keys(prices).map(k=>radio("service",k,names[k]+" · "+money(prices[k]),service===k)).join("")+'</fieldset><fieldset><legend>What happened?</legend>'+radio("event","timely_cancel","Cancelled at least 24 hours before appointment",event==="timely_cancel")+radio("event","late_cancel","Cancelled less than 24 hours before appointment",event==="late_cancel")+radio("event","no_show","No-show",event==="no_show")+'</fieldset><fieldset><legend>Previous qualifying occurrences</legend>'+radio("prior","unknown","Not yet verified",prior==="unknown")+radio("prior","first","None — first qualifying occurrence",prior==="first")+radio("prior","repeat","One or more verified previous occurrences",prior==="repeat")+'</fieldset><button>Calculate proposed fee</button></form>'+result+'</section>';
  const where="c.email = 'sandbox@example.com' AND r.consent_version IN ('sandbox-v1','sandbox-flow-v1','sandbox-design-v1','sandbox-calendar-v1','sandbox-client-v1','sandbox-unified-v2')";
  try{

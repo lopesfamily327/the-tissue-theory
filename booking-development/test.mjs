@@ -266,3 +266,18 @@ test("unified rehearsal routes to the selected duration and sanitizes enhancemen
  }
  assert.equal((await onRequestGet(context("?service=extended_plus&enhancement=other"))).status,400);
 });
+
+test("cancellation policy uses elapsed 24-hour notice and waives the first qualifying event", async () => {
+ const {classifyCancellation,cancellationDecision}=await import("../functions/_shared/cancellation-policy.js");
+ const appointment="2030-01-07T09:00:00-05:00";
+ assert.equal(classifyCancellation(appointment,"2030-01-06T09:00:00-05:00"),"timely_cancel");
+ assert.equal(classifyCancellation(appointment,"2030-01-06T09:00:01-05:00"),"late_cancel");
+ assert.equal(classifyCancellation(appointment,"invalid"),null);
+ assert.deepEqual(cancellationDecision("signature","timely_cancel","repeat"),{decision:"timely",cents:0});
+ assert.deepEqual(cancellationDecision("extended","no_show","first"),{decision:"waive",cents:0});
+ assert.deepEqual(cancellationDecision("extended_plus","late_cancel","unknown"),{decision:"verify_history",cents:0});
+ for(const [service,cents] of [["signature",5000],["signature_plus",6250],["extended",7250],["extended_plus",8500]]){
+  assert.deepEqual(cancellationDecision(service,"no_show","repeat"),{decision:"review_fee",cents});
+ }
+ assert.equal(cancellationDecision("__proto__","no_show","repeat"),null);
+});
