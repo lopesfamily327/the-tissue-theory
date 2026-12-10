@@ -7,7 +7,7 @@ The client route is `/book`. The private owner view is `/book-desk`. The coming-
 - The branch preview uses the already configured test Stripe key, Calendly token and private sandbox database when no explicit booking mode is supplied. It initializes a separate client-booking table only after owner authentication. The default calendar mapping is the four hidden technical events. Owner-preview mode accepts only test Stripe keys and uses a controlled fictional invitee.
 - For a dedicated preview database or alternate test events, set `CLIENT_BOOKING_MODE=owner-preview` and supply overrides for the binding, provider credentials, owner, technical location and event IDs. Keep Cloudflare Access in place for both preview routes.
 - Verify each duration with actual provider availability, delivery of intake answers, separate notification delivery, booking recovery after closing Stripe, overlap rejection, replay rejection, and owner-side handling of uncertain requests. Repeat on a phone through hosted card setup.
-- Plan an expiry cleanup job for abandoned holds, audit retained records and review unresolved holds with Calendly before releasing them. Run the product and data-retention checks before accepting real client data.
+- Plan an expiry cleanup job for abandoned holds, audit retained records and review unresolved holds with Calendly. The private owner view can release eligible review holds after a complete Calendly lookup confirms no active appointment for the invitee at that time. Confirmed and in-progress records cannot be released through this action. Run the product and data-retention checks before accepting real client data.
 
 ## Activate after explicit approval
 

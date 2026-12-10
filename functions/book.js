@@ -161,6 +161,7 @@ async function setup(request,config,id,form){
   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
    SELECT 1 FROM client_booking_requests WHERE start_time<? AND end_time>?
    AND (status IN ('submitting','review') OR (status='pending' AND hold_until>?))
+   AND NOT EXISTS (SELECT 1 FROM client_booking_releases WHERE booking_id=client_booking_requests.id)
   )`).bind(id,body.service,body.slot,end,body.first,body.last,body.email,body.phone,body.visit,body.goal,body.enhancement,consentVersion,now,now+50*60000,end,body.slot,now).run();
  if(hold.meta?.changes!==1)return page("This request already has a hold","<p>Choose another time, or check your existing booking.</p><a href=\""+statusUrl(id)+"\">Check booking status</a>",409);
  const customer=await stripe(config,"customers",{email:body.email,name:body.first+" "+body.last},"tt-client-customer-"+id);
@@ -194,8 +195,9 @@ async function verifiedSetup(config,row){
 }
 
 async function checkOrConfirm(config,id,confirm){
- const row=await config.db.prepare("SELECT * FROM client_booking_requests WHERE id=?").bind(id).first();
+ const row=await config.db.prepare("SELECT b.*,r.verified_at AS released_at FROM client_booking_requests b LEFT JOIN client_booking_releases r ON r.booking_id=b.id WHERE b.id=?").bind(id).first();
  if(!row||!namedService(row.service_code))return page("Appointment not confirmed","<p>Start a new booking to select an appointment.</p>",404);
+ if(row.released_at)return page("Appointment not confirmed","<p>This request was checked and the hold was released. Choose a new time to book an appointment.</p>",409);
  if(row.status==="confirmed")return page("Appointment confirmed","<p>"+escape(date(row.start_time))+". Your confirmation will come from Calendly.</p><p>Charged at booking: $0.</p>");
  if(row.status!=="pending")return page("Appointment needs review","<p>Please contact The Tissue Theory to check this appointment before making another booking. No payment was collected.</p>",409);
  if(Date.now()>=row.hold_until)return page("Appointment hold expired","<p>Choose a new time. An appointment was not confirmed.</p>",409);
@@ -220,7 +222,7 @@ async function checkOrConfirm(config,id,confirm){
   const saved=await config.db.prepare("UPDATE client_booking_requests SET status='confirmed',calendly_event=?,calendly_invitee=? WHERE id=? AND status='submitting'").bind(invitee.event,invitee.uri,id).run();
   if(saved.meta?.changes!==1)throw Error("Calendar record could not be saved");
  }catch{
-  await config.db.prepare("UPDATE client_booking_requests SET status='review' WHERE id=? AND status='submitting'").bind(id).run();
+  await config.db.prepare("UPDATE client_booking_requests SET status='review',hold_until=max(hold_until,?) WHERE id=? AND status='submitting'").bind(Date.now()+5*60000,id).run();
  }
  return redirect(statusUrl(id));
 }

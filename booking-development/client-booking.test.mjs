@@ -117,3 +117,44 @@ test("client booking pauses before Calendly and card setup during a provider coo
  assert.match(await result.text(),/Booking is temporarily paused/);
  assert.equal(fetch.mock.callCount(),0);
 });
+
+test("owner release keeps a hold when Calendly finds a booking or returns incomplete results",async t=>{
+ const {onRequestPost}=await import("../functions/book-desk.js");
+ const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
+ const jwk=await crypto.subtle.exportKey("jwk",pair.publicKey);
+ const issuer="https://fixture.cloudflareaccess.com",aud="a".repeat(64),ownerEmail="owner@example.com";
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
+ const unsigned=encode({alg:"RS256",kid:"fixture"})+"."+encode({
+  iss:issuer,aud:[aud],email:ownerEmail,type:"app",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+900,
+ });
+ const signature=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",pair.privateKey,new TextEncoder().encode(unsigned));
+ const token=unsigned+"."+Buffer.from(signature).toString("base64url");
+ const id="11223344-5566-4788-8899-001122334455";
+ let provider={collection:[{status:"active"}]},released=0;
+ t.mock.method(globalThis,"fetch",async url=>{
+  if(url===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...jwk,kid:"fixture",alg:"RS256"}]});
+  const parsed=new URL(url);
+  assert.equal(parsed.origin,"https://api.calendly.com");
+  assert.equal(parsed.pathname,"/scheduled_events");
+  assert.equal(parsed.searchParams.get("invitee_email"),"fake@example.com");
+  assert.equal(parsed.searchParams.get("status"),"active");
+  return Response.json(provider);
+ });
+ const db={prepare(sql){
+  const stmt={bind(){return stmt;},first:async()=>({id,service_code:"signature",start_time:"2030-01-07T15:00:00Z",email:"fake@example.com",status:"review",hold_until:0}),
+   run:async()=>{assert.match(sql,/^INSERT OR IGNORE INTO client_booking_releases/);released++;return {meta:{changes:1}};}};
+  return stmt;
+ }};
+ const envWithOwner={...env,CLIENT_BOOKING_DB:db,ACCESS_TEAM_DOMAIN:issuer,ACCESS_AUD:aud,ACCESS_OWNER_EMAIL:ownerEmail};
+ const send=()=>onRequestPost({env:envWithOwner,request:new Request(origin+"/book-desk",{method:"POST",
+  headers:{Origin:origin,Cookie:"__Host-tt-owner-booking-review=nonce","Cf-Access-Jwt-Assertion":token},
+  body:new URLSearchParams({id,nonce:"nonce"}),
+ })});
+ assert.equal((await send()).status,409);
+ provider={collection:[],pagination:{next_page_token:"next"}};
+ assert.equal((await send()).status,409);
+ assert.equal(released,0);
+ provider={collection:[]};
+ assert.equal((await send()).status,303);
+ assert.equal(released,1);
+});

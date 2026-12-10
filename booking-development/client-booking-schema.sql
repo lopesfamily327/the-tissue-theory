@@ -22,3 +22,8 @@ CREATE TABLE IF NOT EXISTS client_booking_requests (
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','submitting','confirmed','review'))
 );
 CREATE INDEX IF NOT EXISTS client_booking_slots ON client_booking_requests(status,start_time,end_time,hold_until);
+
+CREATE TABLE IF NOT EXISTS client_booking_releases (
+ booking_id TEXT PRIMARY KEY REFERENCES client_booking_requests(id),
+ verified_at INTEGER NOT NULL
+);
