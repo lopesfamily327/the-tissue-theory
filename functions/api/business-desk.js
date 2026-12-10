@@ -1,3 +1,4 @@
+import {rehearsalCalendar} from "../_shared/internal-rehearsal-calendar.js";
 // Preview only, read-only business desk. No clinical data or live payments.
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'"};
 const esc=x=>String(x??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -19,9 +20,10 @@ async function schedule(env){
  const data=await get("scheduled_events?"+q);
  if(!Array.isArray(data.collection))throw Error("Invalid calendar response");
  // Only display allowlisted technical events; never display unrelated appointments, names, or invitee contact details.
- const entries=data.collection.filter(e=>e.event_type===testType&&e.status==="active"&&Number.isFinite(Date.parse(e.start_time))&&Number.isFinite(Date.parse(e.end_time))&&nextDays.has(dayKey(new Date(e.start_time)))).sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
+ const rehearsalType="https://api.calendly.com/event_types/"+rehearsalCalendar.id;
+ const entries=data.collection.filter(e=>(e.event_type===testType||e.event_type===rehearsalType)&&e.status==="active"&&Number.isFinite(Date.parse(e.start_time))&&Number.isFinite(Date.parse(e.end_time))&&nextDays.has(dayKey(new Date(e.start_time)))).sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
  const incomplete=Boolean(data.pagination?.next_page||data.pagination?.next_page_token);
- const render=arr=>arr.length?arr.map(e=>'<div class="appointment"><div><small>'+esc(dateFmt.format(new Date(e.start_time)))+'</small><strong>'+esc(timeFmt.format(new Date(e.start_time)))+'</strong></div><div><strong>Internal technical test</strong><small>15-minute test · No massage service</small></div><span class="good">Scheduled</span></div>').join(""):'<p>No matching technical test appointments found.</p>';
+ const render=arr=>arr.length?arr.map(e=>'<div class="appointment"><div><small>'+esc(dateFmt.format(new Date(e.start_time)))+'</small><strong>'+esc(timeFmt.format(new Date(e.start_time)))+'</strong></div><div><strong>'+(e.event_type===rehearsalType?'Internal booking rehearsal':'Internal technical test')+'</strong><small>'+(e.event_type===rehearsalType?rehearsalCalendar.minutes:15)+'-minute test · No massage service</small></div><span class="good">Scheduled</span></div>').join(""):'<p>No matching technical test appointments found.</p>';
  return '<section><div class="eyebrow">Live Calendly · Eastern time</div><h3>Today’s appointments</h3>'+render(entries.filter(e=>dayKey(new Date(e.start_time))===today))+'<h3 style="margin-top:24px">Upcoming six days</h3>'+render(entries.filter(e=>dayKey(new Date(e.start_time))!==today))+'<p><a href="https://calendly.com/app">Manage calendar in Calendly</a></p><small>Only active internal technical events are displayed. '+(incomplete?'Results incomplete; check Calendly for the full schedule. ':'')+'No names, contact details or clinical records are copied. Refresh to update.</small></section>';
  }catch(e){return '<section><h3>Today’s appointments</h3><p class="warn">Live schedule unavailable. '+( /^Calendar HTTP \\d{3}$/.test(e.message)?esc(e.message)+". ":"")+' Check Calendly directly; unavailable is not the same as no appointments.</p><a href="https://calendly.com/app">Open Calendly</a></section>';}
 }
@@ -96,8 +98,14 @@ export async function onRequestGet({request,env}){
  if(!new URL(request.url).hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.startsWith("sk_test_")||!env.DB||!request.headers.get("Cf-Access-Jwt-Assertion"))return page("Private preview sign-in required.",403);
  const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/New_York"}).format(new Date());
  let records="Unavailable",review="Unavailable",calendar="Not verified",stripe="Not verified";
- try{const t=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='internal_booking_tests'").first();
- const row=t?await env.DB.prepare("SELECT COUNT(*) total,SUM(CASE WHEN status='needs_review' OR status='submitting' THEN 1 ELSE 0 END) review FROM internal_booking_tests").first():{total:0,review:0};records=String(row.total||0);review=String(row.review||0);}catch{}
+ try{
+ const counts=await Promise.all(["internal_booking_tests","internal_rehearsal_bookings"].map(async table=>{
+  const exists=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(table).first();
+  return exists?env.DB.prepare(`SELECT COUNT(*) total,SUM(CASE WHEN status IN ('needs_review','submitting') THEN 1 ELSE 0 END) review FROM ${table}`).first():null;
+ }));
+ records=String(counts.reduce((sum,row)=>sum+(row?.total||0),0));
+ review=String(counts.reduce((sum,row)=>sum+(row?.review||0),0));
+ }catch{}
  const diagnostic=async(url,token,validate)=>{
  if(!token||/[^\x21-\x7e]/.test(token))return {ok:false,detail:"Credential missing or invalid format"};
  let r;try{r=await fetch(url,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});}catch{return {ok:false,detail:"Network request failed"};}
