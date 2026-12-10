@@ -121,7 +121,7 @@ export async function onRequestPost(ctx){
  const lock=await env.DB.prepare("INSERT OR IGNORE INTO internal_test_payments(setup_id,amount,state) VALUES(?,?,'submitting')").bind(setup,v.price).run();
  if(lock.meta?.changes!==1)return page("A test payment attempt already exists. Review checkout or Stripe; no duplicate submitted.",409);
  locked=true;
- const params=new URLSearchParams({amount:String(v.price),currency:"usd",customer:v.customer,payment_method:v.method,"payment_method_types[0]":"card",confirm:"true",off_session:"true",description:"Internal technical test only — no massage service","metadata[purpose]":"internal-session-payment","metadata[setup_id]":setup});
+ const params=new URLSearchParams({amount:String(v.price),currency:"usd",customer:v.customer,payment_method:v.method,confirm:"true",off_session:"true",description:"Internal technical test only — no massage service","metadata[purpose]":"internal-session-payment","metadata[setup_id]":setup});
  const res=await fetch("https://api.stripe.com/v1/payment_intents",{method:"POST",headers:{Authorization:"Bearer "+env.STRIPE_SECRET_KEY.trim(),"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":"tt-test-payment-"+setup},body:params,redirect:"manual"});
  const result=await res.json();
  const p=res.ok?result:result.error?.payment_intent;

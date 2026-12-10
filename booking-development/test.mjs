@@ -187,6 +187,8 @@ test("rehearsal checkout rejects canceled visits and duplicate sandbox payment a
   assert.equal(url,"https://api.stripe.com/v1/payment_intents");
   assert.equal(options.headers["Idempotency-Key"],"tt-test-payment-seti_test");
   assert.equal(options.body.get("amount"),"10000");
+  assert.equal(options.body.get("payment_method"),"pm_test");
+  assert.equal(options.body.has("payment_method_types[0]"),false);
   paymentCalls++;
   return Response.json({id:"pi_test",livemode:false,customer:"cus_test",payment_method:"pm_test",
    currency:"usd",amount:10000,amount_received:10000,status:"succeeded",
