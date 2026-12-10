@@ -1,3 +1,4 @@
+import {takeClientBookingAttempt} from "./_shared/client-booking-throttle.js";
 import {clientCalendarIssues} from "./_shared/client-calendar.js";
 import {calendlyRetryAt,currentCalendlyCooldown,rememberCalendlyCooldown} from "./_shared/calendly-cooldown.js";
 import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
@@ -151,6 +152,13 @@ async function setup(request,config,id,form){
  if(!body)return page("Check your booking details","<p>Return to booking and complete the required selections.</p>",400);
  const retryAt=await currentCalendlyCooldown(config.db);
  if(retryAt)return pausePage(retryAt);
+ if(config.live){
+  const attempt=await takeClientBookingAttempt(config.db,config.rateLimitKey,request.headers.get("CF-Connecting-IP"));
+  if(!attempt.ok){
+   const extra=attempt.retryAt?{"Retry-After":String(Math.max(1,Math.ceil((attempt.retryAt-Date.now())/1000)))}:{};
+   return page("Booking temporarily unavailable","<p>Please try again in a few minutes. No appointment or charge was made.</p>",429,extra);
+  }
+ }
  const {event,times}=await calendarAndTimes(config,body.service);
  if(!times.includes(body.slot))return page("This time is no longer available","<p>Please choose another appointment time.</p>",409);
  const now=Date.now(),end=new Date(Date.parse(body.slot)+services[body.service].minutes*60000).toISOString();
@@ -162,8 +170,10 @@ async function setup(request,config,id,form){
    SELECT 1 FROM client_booking_requests WHERE start_time<? AND end_time>?
    AND (status IN ('submitting','review') OR (status='pending' AND hold_until>?))
    AND NOT EXISTS (SELECT 1 FROM client_booking_releases WHERE booking_id=client_booking_requests.id)
-  )`).bind(id,body.service,body.slot,end,body.first,body.last,body.email,body.phone,body.visit,body.goal,body.enhancement,consentVersion,now,now+50*60000,end,body.slot,now).run();
- if(hold.meta?.changes!==1)return page("This request already has a hold","<p>Choose another time, or check your existing booking.</p><a href=\""+statusUrl(id)+"\">Check booking status</a>",409);
+  ) AND NOT EXISTS (
+   SELECT 1 FROM client_booking_requests WHERE email=? COLLATE NOCASE AND status='pending' AND hold_until>?
+  )`).bind(id,body.service,body.slot,end,body.first,body.last,body.email,body.phone,body.visit,body.goal,body.enhancement,consentVersion,now,now+50*60000,end,body.slot,now,body.email,now).run();
+ if(hold.meta?.changes!==1)return page("A booking hold already exists","<p>Check your existing request. If this time was taken by another client, choose a different time.</p><a href=\""+statusUrl(id)+"\">Check booking status</a>",409);
  const customer=await stripe(config,"customers",{email:body.email,name:body.first+" "+body.last},"tt-client-customer-"+id);
  if(!/^cus_[A-Za-z0-9]+$/.test(customer.id||""))throw Error("Invalid customer reference");
  const origin=new URL(request.url).origin;

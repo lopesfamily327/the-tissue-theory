@@ -27,3 +27,11 @@ CREATE TABLE IF NOT EXISTS client_booking_releases (
  booking_id TEXT PRIMARY KEY REFERENCES client_booking_requests(id),
  verified_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS client_booking_attempts (
+ bucket TEXT PRIMARY KEY,
+ attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 6),
+ expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS client_booking_attempt_expiry ON client_booking_attempts(expires_at);
+CREATE INDEX IF NOT EXISTS client_booking_pending_email ON client_booking_requests(email COLLATE NOCASE, status, hold_until);

@@ -7,6 +7,7 @@ const origin="https://thetissuetheory.com";
 const owner="https://api.calendly.com/users/00000000-0000-0000-0000-000000000001";
 const calendar="00000000-0000-0000-0000-000000000060";
 const env={
+ CLIENT_BOOKING_RATE_LIMIT_KEY:"test_only_fixture_key_not_a_real_secret",
  CLIENT_BOOKING_MODE:"live",CLIENT_BOOKING_HOST:"thetissuetheory.com",CLIENT_BOOKING_STRIPE_KEY:"sk_live_fake",
  CLIENT_BOOKING_CALENDLY_TOKEN:"fake-token",CLIENT_BOOKING_CALENDLY_OWNER:owner,CLIENT_BOOKING_CALENDLY_LOCATION:"Test location",
  CLIENT_BOOKING_DB:{},CLIENT_BOOKING_EVENT_60:calendar,CLIENT_BOOKING_EVENT_75:"00000000-0000-0000-0000-000000000075",
@@ -22,7 +23,7 @@ test("client booking is closed by default and separates host, keys and databases
  assert.ok(clientBookingConfig(request,env));
  for(const changes of [
   {CLIENT_BOOKING_MODE:""}, {CLIENT_BOOKING_HOST:"tissuetheory.com"}, {CLIENT_BOOKING_STRIPE_KEY:"sk_test_fake"},
-  {DB:env.CLIENT_BOOKING_DB}, {CLIENT_BOOKING_EVENT_90:calendar},
+  {DB:env.CLIENT_BOOKING_DB}, {CLIENT_BOOKING_EVENT_90:calendar}, {CLIENT_BOOKING_RATE_LIMIT_KEY:""},
  ])assert.equal(clientBookingConfig(request,{...env,...changes}),null);
  assert.equal(clientBookingConfig(new Request("https://booking-sandbox.the-tissue-theory.pages.dev/book"),env),null);
 });
@@ -55,10 +56,12 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
   assert.equal(body.questions_and_answers[0].answer,"Yes");
   return Response.json({resource:{status:"active",email:"fake@example.com",event:scheduled,uri:scheduled+"/invitees/test"}},{status:201});
  });
- const db={prepare(sql){
+ const db={batch:async()=>[{meta:{changes:0}},{meta:{changes:1}}],prepare(sql){
   let args;
   const stmt={bind(...values){args=values;return stmt;},first:async()=>sql.includes("sqlite_master")?null:row,run:async()=>{
    if(sql.startsWith("INSERT")){
+    assert.match(sql,/email=\? COLLATE NOCASE/);
+    assert.equal(args.at(-2),"fake@example.com");
     if(row)return {meta:{changes:0}};
     const [id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,goal,enhancement,consent_version,created_at,hold_until]=args;
     row={id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,goal,enhancement,consent_version,created_at,hold_until,status:"pending"};
@@ -73,7 +76,7 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
  const formPage=await onRequest({env:context,request:new Request(origin+"/book?service=signature")});
  assert.equal(formPage.status,200);
  const cookie=formPage.headers.get("Set-Cookie").split(";")[0],id=cookie.split("=")[1];
- const post=values=>new Request(origin+"/book",{method:"POST",headers:{Origin:origin,Cookie:cookie},body:new URLSearchParams({id,...values})});
+ const post=values=>new Request(origin+"/book",{method:"POST",headers:{Origin:origin,Cookie:cookie,"CF-Connecting-IP":"192.0.2.1"},body:new URLSearchParams({id,...values})});
  const setup=await onRequest({env:context,request:post({first:"Test",last:"Fixture",email:"fake@example.com",phone:"202-555-0142",visit:"yes",slot,service:"signature",consent:"yes",policy:"yes"})});
  assert.equal(setup.headers.get("Location"),"https://checkout.stripe.com/c/pay/fixture");
  const resume=await onRequest({env:context,request:new Request(origin+"/book?booking="+id,{headers:{Cookie:cookie}})});
@@ -176,4 +179,32 @@ test("release checks require owner access even when booking is closed",async ()=
  assert.equal(response.status,403);
  assert.match(await response.text(),/Owner sign-in is required/);
  assert.equal(response.headers.get("Cache-Control"),"no-store");
+});
+
+test("the live booking throttle caps attempts, drops expired buckets and stores no raw IP",async()=>{
+ const {DatabaseSync}=await import("node:sqlite");
+ const {readFileSync}=await import("node:fs");
+ const {takeClientBookingAttempt}=await import("../functions/_shared/client-booking-throttle.js");
+ const sqlite=new DatabaseSync(":memory:");
+ try{
+  sqlite.exec(readFileSync(new URL("./client-booking-schema.sql",import.meta.url),"utf8"));
+  const db={
+   prepare(sql){return {bind(...args){return ()=>({meta:sqlite.prepare(sql).run(...args)});}};},
+   async batch(statements){return statements.map(run=>run());},
+  };
+  const now=Date.parse("2026-12-10T17:06:00Z"),key="independent_mock_key_for_rate_limits",ip="192.0.2.1";
+  for(let index=0;index<6;index++)assert.equal((await takeClientBookingAttempt(db,key,ip,now)).ok,true);
+  const denied=await takeClientBookingAttempt(db,key,ip,now);
+  assert.equal(denied.ok,false);
+  assert.equal(denied.retryAt,Date.parse("2026-12-10T17:15:00Z"));
+  const first=sqlite.prepare("SELECT bucket,attempts FROM client_booking_attempts").get();
+  assert.match(first.bucket,/^[0-9a-f]{64}$/);
+  assert.equal(first.bucket.includes(ip),false);
+  assert.equal(first.attempts,6);
+  assert.equal((await takeClientBookingAttempt(db,key,ip,denied.retryAt)).ok,true);
+  const after=sqlite.prepare("SELECT bucket,attempts FROM client_booking_attempts").all();
+  assert.equal(after.length,1);
+  assert.notEqual(after[0].bucket,first.bucket);
+  assert.equal(after[0].attempts,1);
+ }finally{sqlite.close();}
 });

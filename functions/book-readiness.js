@@ -18,7 +18,7 @@ export async function onRequestGet({request,env}){
  if(url.protocol!=="https:"||(!preview&&url.hostname!==env.CLIENT_BOOKING_HOST))return view("<p>Unavailable.</p>",404);
  if(!(await verifyOwner(request,env)).ok)return view("<p>Owner sign-in is required.</p>",403);
  const config=clientBookingConfig(request,{...env,CLIENT_BOOKING_MODE:preview?"owner-preview":"live"});
- if(!config)return view("<p>Booking configuration is incomplete. Verify the domain, booking database, separate provider credentials, account owner, location and all four event IDs.</p>",503);
+ if(!config)return view("<p>Booking configuration is incomplete. Verify the domain, booking database, separate provider credentials, request limit key, account owner, location and all four event IDs.</p>",503);
  const provider=async (url,token)=>{
   const response=await fetch(url,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});
   if(!response.ok)throw Error("Provider check failed");
@@ -26,9 +26,9 @@ export async function onRequestGet({request,env}){
  };
  const cases=[
   ["Database",async()=>{
-   const result=await config.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('client_booking_requests','client_booking_releases')").all();
+   const result=await config.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('client_booking_requests','client_booking_releases','client_booking_attempts')").all();
    const tables=new Set((result.results||[]).map(table=>table.name));
-   return tables.has("client_booking_requests")&&tables.has("client_booking_releases")?"Booking schema found":"Apply the booking schema";
+   return tables.has("client_booking_requests")&&tables.has("client_booking_releases")&&(!config.live||tables.has("client_booking_attempts"))?"Booking schema found":"Apply the booking schema";
   }],
   ["Stripe",async()=>{
    const balance=await provider("https://api.stripe.com/v1/balance",config.stripeKey);

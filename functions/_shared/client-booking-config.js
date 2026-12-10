@@ -19,6 +19,8 @@ export function clientBookingConfig(request,env){
  if(!new RegExp("^sk_"+(live?"live":"test")+"_[A-Za-z0-9_]+$").test(stripeKey)
   ||!/^https:\/\/api\.calendly\.com\/users\/[0-9a-f-]{36}$/i.test(owner)
   ||!calendarToken||/[^\x21-\x7e]/.test(calendarToken)||!venue||!db||(live&&db===env.DB))return null;
+ const rateLimitKey=env.CLIENT_BOOKING_RATE_LIMIT_KEY?.trim()||"";
+ if(live&&(!/^[A-Za-z0-9_-]{32,128}$/.test(rateLimitKey)||rateLimitKey===stripeKey||rateLimitKey===calendarToken))return null;
  const ids={
   signature:env.CLIENT_BOOKING_EVENT_60??(!live?rehearsalCalendars.find(item=>item.minutes===60).id:null),
   signature_plus:env.CLIENT_BOOKING_EVENT_75??(!live?rehearsalCalendars.find(item=>item.minutes===75).id:null),
@@ -26,5 +28,5 @@ export function clientBookingConfig(request,env){
   extended_plus:env.CLIENT_BOOKING_EVENT_105??(!live?rehearsalCalendars.find(item=>item.minutes===105).id:null),
  };
  if(Object.values(ids).some(id=>typeof id!=="string"||!uuid.test(id))||new Set(Object.values(ids)).size!==4)return null;
- return {live,stripeKey,calendarToken,owner,venue,ids,db};
+ return {live,stripeKey,calendarToken,owner,venue,ids,db,rateLimitKey};
 }
