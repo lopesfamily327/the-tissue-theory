@@ -104,7 +104,10 @@ export async function onRequestGet(ctx){
 export async function onRequestPost(ctx){
  if(!allowed(ctx))return page("Private preview sign-in required.",403);
  const {request,env}=ctx;
- if(request.headers.get("Origin")!==new URL(request.url).origin||request.headers.get("Sec-Fetch-Site")==="cross-site")return page("Invalid origin.",403);
+ const origin=request.headers.get("Origin");
+ const fetchSite=request.headers.get("Sec-Fetch-Site");
+ // Referrer-Policy: no-referrer can produce an opaque Origin on a same-origin form POST.
+ if((origin!==new URL(request.url).origin&&!(origin==="null"&&fetchSite==="same-origin"))||fetchSite==="cross-site")return page("Invalid origin.",403);
  let setup="",locked=false;
  try{
  const f=await request.formData();setup=f.get("setup");
