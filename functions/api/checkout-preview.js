@@ -123,11 +123,18 @@ export async function onRequestPost(ctx){
  locked=true;
  const params=new URLSearchParams({amount:String(v.price),currency:"usd",customer:v.customer,payment_method:v.method,"payment_method_types[0]":"card",confirm:"true",off_session:"true",description:"Internal technical test only — no massage service","metadata[purpose]":"internal-session-payment","metadata[setup_id]":setup});
  const res=await fetch("https://api.stripe.com/v1/payment_intents",{method:"POST",headers:{Authorization:"Bearer "+env.STRIPE_SECRET_KEY.trim(),"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":"tt-test-payment-"+setup},body:params,redirect:"manual"});
- const p=await res.json();
- const valid=res.ok&&p.livemode===false&&/^pi_[A-Za-z0-9]+$/.test(p.id||"")&&p.customer===v.customer&&p.payment_method===v.method&&p.currency==="usd"&&p.amount===v.price&&p.metadata?.purpose==="internal-session-payment"&&p.metadata?.setup_id===setup;
- const paid=valid&&p.status==="succeeded"&&p.amount_received===v.price;
+ const result=await res.json();
+ const p=res.ok?result:result.error?.payment_intent;
+ const valid=p?.livemode===false&&/^pi_[A-Za-z0-9]+$/.test(p.id||"")&&p.customer===v.customer&&p.payment_method===v.method&&p.currency==="usd"&&p.amount===v.price&&p.metadata?.purpose==="internal-session-payment"&&p.metadata?.setup_id===setup;
+ const paid=res.ok&&valid&&p.status==="succeeded"&&p.amount_received===v.price;
  await env.DB.prepare("UPDATE internal_test_payments SET state=?,intent_id=? WHERE setup_id=? AND state='submitting'").bind(paid?"paid":"review",valid?p.id:null,setup).run();
- if(!paid)return page("Test payment not verified as successful. Review Stripe before any further action. Duplicate submission blocked.",409);
+ if(!paid){
+ const error=result.error;
+ const details=[error?.type,error?.code,error?.decline_code,error?.param,p?.status]
+  .filter(value=>typeof value==="string"&&/^[A-Za-z0-9_.\[\]-]{1,80}$/.test(value));
+ const diagnostic="Stripe HTTP "+res.status+(details.length?" · "+details.join(" / "):"");
+ return page("<p>Test payment not verified as successful. Review Stripe before any further action. Duplicate submission blocked.</p><p>"+esc(diagnostic)+"</p>",409);
+ }
  return new Response(null,{status:303,headers:{Location:"/api/checkout-preview","Cache-Control":"no-store"}});
  }catch{
  if(locked)try{await env.DB.prepare("UPDATE internal_test_payments SET state='review' WHERE setup_id=? AND state='submitting'").bind(setup).run();}catch{}
