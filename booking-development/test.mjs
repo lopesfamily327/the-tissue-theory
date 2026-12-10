@@ -56,3 +56,18 @@ assert hold("d","signature",10000,60,"2030-01-07T09:00:00-05:00") == 0
  });
  assert.equal(run.status,0,run.stderr);
 });
+
+
+test("the 60-minute rehearsal is pinned to the hidden unpaid technical event", async () => {
+ const { matchesRehearsalCalendar, rehearsalCalendar } = await import("../functions/_shared/internal-rehearsal-calendar.js");
+ const event = {
+  uri: "https://api.calendly.com/event_types/" + rehearsalCalendar.id,
+  duration: 60, secret: true, is_paid: false,
+  locations: [{kind:"physical",location:rehearsalCalendar.location}],
+ };
+ assert.equal(matchesRehearsalCalendar(event),true);
+ for (const changed of [
+  {secret:false},{is_paid:true},{duration:15},{uri:"https://api.calendly.com/event_types/other"},
+  {locations:[]},{locations:[{kind:"physical",location:"Unexpected location"}]},
+ ]) assert.equal(matchesRehearsalCalendar({...event,...changed}),false);
+});
