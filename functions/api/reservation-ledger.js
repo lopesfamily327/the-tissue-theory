@@ -1,4 +1,4 @@
-import {rehearsalCalendar} from "../_shared/internal-rehearsal-calendar.js";
+import {rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 // Read-only dashboard, dedicated sandbox records only. No payment or scheduling mutations.
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'"};
 const esc=x=>String(x??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -12,7 +12,7 @@ async function internalAppointments(env){
  try{
  const tables=[
   {name:"internal_booking_tests",id:"34dd6eca-bef7-4e7f-a938-b8d16fa34802",minutes:15},
-  {name:"internal_rehearsal_bookings",id:rehearsalCalendar.id,minutes:rehearsalCalendar.minutes},
+  ...rehearsalCalendars.map(({table,id,minutes})=>({name:table,id,minutes})),
  ];
  const groups=await Promise.all(tables.map(async ({name,id,minutes})=>{
   const table=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(name).first();
@@ -20,7 +20,7 @@ async function internalAppointments(env){
   const {results}=await env.DB.prepare(`SELECT slot,status,event_uri,invitee_uri FROM ${name} ORDER BY slot DESC LIMIT 3`).all();
   return (results||[]).map(row=>({...row,id,minutes}));
  }));
- rows=groups.flat().sort((a,b)=>b.slot.localeCompare(a.slot));
+ rows=groups.flat().sort((a,b)=>b.slot.localeCompare(a.slot)).slice(0,6);
  }catch{return '<section><h3>Internal technical appointments</h3><p>Test ledger unavailable.</p></section>';}
  const token=env.CALENDLY_API_TOKEN?.trim();
  const safeEvent=/^https:\/\/api\.calendly\.com\/scheduled_events\/[a-zA-Z0-9-]+$/;
@@ -57,7 +57,7 @@ async function internalAppointments(env){
  }
  return '<tr><td>'+esc(when)+'</td><td>'+r.minutes+'-minute internal technical test</td><td>Verified during booking attempt</td><td>'+esc(r.status)+'</td><td>'+esc(state)+'</td><td>$0.00</td></tr>';
  }));
- return '<section style="margin:20px 0"><div class="eyebrow">Live calendar connection · test only</div><h3>Internal technical appointments</h3><p>Current status and linked reschedules are checked directly with Calendly whenever you open or refresh this page. These are not massage appointments.</p><p><a href="/api/reservation-ledger">Refresh appointment status</a> · <a href="/api/live-test-calendar">Internal booking test</a></p><div class="scroll"><table><thead><tr><th>Appointment (Eastern)</th><th>Type</th><th>Test card</th><th>Local record</th><th>Current Calendly status</th><th>Charged by test</th></tr></thead><tbody>'+(output.join("")||'<tr><td colspan="6">No internal booking records found.</td></tr>')+'</tbody></table></div><small>Up to 3 recent records per technical event type. Read-only status refresh; follows up to three verified reschedule links. Unresolved records are flagged for review. No health data or card identifiers displayed.</small></section>';
+ return '<section style="margin:20px 0"><div class="eyebrow">Live calendar connection · test only</div><h3>Internal technical appointments</h3><p>Current status and linked reschedules are checked directly with Calendly whenever you open or refresh this page. These are not massage appointments.</p><p><a href="/api/reservation-ledger">Refresh appointment status</a> · <a href="/api/live-test-calendar">Internal booking test</a></p><div class="scroll"><table><thead><tr><th>Appointment (Eastern)</th><th>Type</th><th>Test card</th><th>Local record</th><th>Current Calendly status</th><th>Charged by test</th></tr></thead><tbody>'+(output.join("")||'<tr><td colspan="6">No internal booking records found.</td></tr>')+'</tbody></table></div><small>Up to 6 recent records across technical event types. Read-only status refresh; follows up to three verified reschedule links. Unresolved records are flagged for review. No health data or card identifiers displayed.</small></section>';
 }
 
 export async function onRequestGet({request,env}){

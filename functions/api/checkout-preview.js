@@ -1,4 +1,4 @@
-import {rehearsalCalendar} from "../_shared/internal-rehearsal-calendar.js";
+import {rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 import {services} from "../_shared/service-catalog.js";
 // Owner-authorized sandbox-only payment collection. Never uses a live key.
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"same-origin","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
@@ -15,7 +15,7 @@ async function schema(env){
 }
 const bookingSources=[
  {table:"internal_booking_tests",purpose:"internal-calendar-test"},
- {table:"internal_rehearsal_bookings",purpose:"internal-60-minute-rehearsal"},
+ ...rehearsalCalendars,
 ];
 async function confirmedBookings(env,setup){
  const groups=await Promise.all(bookingSources.map(async ({table,purpose})=>{
@@ -29,7 +29,7 @@ async function confirmedBookings(env,setup){
  }));
  return groups.flat().sort((a,b)=>b.created_at.localeCompare(a.created_at));
 }
-async function verifyRehearsalCalendar(env,row){
+async function verifyRehearsalCalendar(env,row,rehearsalCalendar){
  const base="https://api.calendly.com/scheduled_events/";
  if(!row.event_uri?.startsWith(base)||!(/^[A-Za-z0-9-]+$/.test(row.event_uri.slice(base.length))))throw Error("Calendar reference invalid");
  const invitees=row.event_uri+"/invitees/";
@@ -56,11 +56,13 @@ async function verifyBooking(env,r){
  if(p.id!==s.payment_method||p.type!=="card"||p.customer!==s.customer)throw Error("Saved card not verified");
  const b=s.metadata.demo_base,e=s.metadata.demo_enhancement;
  if(!Object.hasOwn(menus,b)||!(e==="none"||Object.hasOwn(extras,e)))return {card:true,price:null,desc:"Earlier test — no service selection recorded"};
- if(r.purpose==="internal-60-minute-rehearsal"){
-  if(b!=="signature"||e!=="none")throw Error("Unexpected rehearsal service");
-  await verifyRehearsalCalendar(env,r);
-  const service=services.signature;
-  return {card:true,price:service.cents,desc:"60-minute internal rehearsal",duration:service.minutes,extra:"None",customer:s.customer,method:s.payment_method};
+ const calendar=rehearsalCalendars.find(item=>item.purpose===r.purpose);
+ if(calendar){
+  const code=b+(e==="none"?"":"_plus");
+  if(code!==calendar.service)throw Error("Unexpected rehearsal service");
+  await verifyRehearsalCalendar(env,r,calendar);
+  const service=services[calendar.service];
+  return {card:true,price:service.cents,desc:calendar.minutes+"-minute internal rehearsal",duration:service.minutes,extra:e==="none"?"None":extras[e],customer:s.customer,method:s.payment_method};
  }
  const m=menus[b];
  return {card:true,price:m[1]+(e==="none"?0:2500),desc:m[2],duration:m[0]+(e==="none"?0:15),extra:e==="none"?"None":extras[e],customer:s.customer,method:s.payment_method};

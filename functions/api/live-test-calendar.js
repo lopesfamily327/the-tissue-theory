@@ -1,5 +1,5 @@
 // Internal test only. Explicit confirmation creates one technical calendar event; never charges.
-import {matchesRehearsalCalendar,rehearsalCalendar} from "../_shared/internal-rehearsal-calendar.js";
+import {matchesRehearsalCalendar,rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'"};
 const standardTest = {
@@ -7,16 +7,18 @@ const standardTest = {
  path:"/api/live-test-calendar", purpose:"internal-calendar-test",
  table:"internal_booking_tests", location:"Internal technical test only — no physical appointment",
 };
-const fullDurationTest = {
- ...rehearsalCalendar, path:"/api/internal-rehearsal",
- purpose:"internal-60-minute-rehearsal", table:"internal_rehearsal_bookings",
+const calendarFor = request => {
+ const path=new URL(request.url).pathname;
+ return rehearsalCalendars.find(calendar=>calendar.path===path)||standardTest;
 };
-const calendarFor = request => new URL(request.url).pathname === fullDurationTest.path ? fullDurationTest : standardTest;
 const eventUri = calendar => "https://api.calendly.com/event_types/"+calendar.id;
 const calendarMatches = (calendar,event) => event?.uri===eventUri(calendar)&&event.active===true
  &&event.secret===true&&event.duration===calendar.minutes&&event.is_paid===false
- &&(calendar===standardTest||matchesRehearsalCalendar(event));
-const selectionFor = (calendar,base,enh) => calendar===fullDurationTest&&(base!=="signature"||enh!=="")?null:selection(base,enh);
+ &&(calendar===standardTest||matchesRehearsalCalendar(event,calendar));
+const selectionFor = (calendar,base,enh) => {
+ const selected=selection(base,enh);
+ return selected&&(calendar===standardTest||selected.minutes===calendar.minutes)?selected:null;
+};
 const sandboxEmail="thetissuetheory@gmail.com";
 const page=(s,status=200)=>new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Internal live calendar | The Tissue Theory</title><style>*{box-sizing:border-box}body{background:#f7f2e8;color:#513d30;font:16px/1.5 Georgia,serif;margin:0}main{max-width:880px;margin:25px auto;padding:24px}header{text-align:center;border-bottom:1px solid #b9a487;padding:20px}header img{width:75px;mix-blend-mode:multiply}h1{font-weight:400;text-transform:uppercase;letter-spacing:.12em;font-size:28px}h2,h3{font-weight:400}.muted{color:#726759;font:13px/1.6 system-ui,sans-serif}section{background:#fffdf7;border:1px solid #c8b79c;padding:20px;margin:16px 0}.times{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:9px}.choice{position:relative;cursor:pointer}.choice input{position:absolute;opacity:0;width:1px;height:1px}.choice span{display:block;text-align:center;border:1px solid #c8b79c;padding:10px}.choice input:checked+span{background:#e8ede3;border-color:#65765e;color:#40573b}.choice input:focus-visible+span{outline:2px solid #a85c45}button{border:0;background:#a85c45;color:white;padding:14px 20px;font:inherit;cursor:pointer}a{color:#874934}</style></head><body><main><header><img src="/assets/logo.webp" alt=""><h1>The Tissue Theory</h1><p class="muted">Private technical test · Not a massage service</p></header>'+s+'<p class="muted">Technical test only. Confirming a test appointment creates a real calendar entry and may send an email to the business inbox. No payment or massage appointment.</p><a href="/brochure/">Return to website</a> · <a href="/api/booking-test">Simulated full-duration preview</a></main></body></html>',{status,headers:H});
 const dateFmt=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/New_York"});
@@ -34,11 +36,22 @@ const hidden=m=>'<input type="hidden" name="base" value="'+m.base+'"><input type
 const summary=(m,calendar)=>'<section><div class="muted">Intended massage selection · demonstration only</div><h3>'+escapeText(m.name)+'</h3><p>'+m.minutes+' minutes · $'+m.price+'.00</p><p>Enhancement: '+escapeText(m.extra)+'</p><p><strong>Due today: $0.00</strong></p><p class="muted">The live calendar uses a hidden '+calendar.minutes+'-minute technical event for the rehearsal.</p></section>';
 const selector=()=>'<h2>Choose your session</h2><p>Your body determines the approach. You simply choose the time.</p><form method="get"><section><h3>Session duration</h3><div class="times">'+Object.entries(menus).map(([key,v])=>'<label class="choice"><input type="radio" name="base" value="'+key+'" '+(key==="signature"?"checked":"")+' required><span>'+v[0]+' minutes · $'+v[1]+'<br><small>'+v[2]+'</small></span></label>').join("")+'</div></section><section><h3>Optional enhancement · 15 minutes / $25</h3><div class="times"><label class="choice"><input type="radio" name="enhancement" value="" checked><span>No enhancement</span></label>'+additions.map((name,i)=>'<label class="choice"><input type="radio" name="enhancement" value="'+i+'"><span>'+escapeText(name)+'</span></label>').join("")+'</div></section><button>View live technical test times</button></form>';
 
+function rehearsalSelector(calendar){
+ const base=calendar.minutes<90?"signature":"extended";
+ const enhanced=calendar.service.endsWith("_plus");
+ const choices=enhanced?'<label>Enhancement <select name="enhancement">'+
+  additions.map((name,index)=>'<option value="'+index+'">'+escapeText(name)+'</option>').join("")+
+  '</select></label>':'<input type="hidden" name="enhancement" value="">';
+ return '<h2>'+calendar.minutes+'-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p>'+
+  '<form method="get"><input type="hidden" name="base" value="'+base+'">'+choices+
+  '<button>View rehearsal availability</button></form>';
+}
+
 export async function onRequestGet({request,env}){
  if(!new URL(request.url).hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.startsWith("sk_test_")||!env.DB||!env.CALENDLY_API_TOKEN||!request.headers.get("Cf-Access-Jwt-Assertion"))return page("Private preview sign-in required.",403);
  const calendar=calendarFor(request), uri=eventUri(calendar);
  const params0=new URL(request.url).searchParams;
- if(!params0.has("base")&&!params0.has("session_id")&&!params0.has("slot"))return page(calendar===standardTest?selector():'<h2>60-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p><a href="/api/internal-rehearsal?base=signature&amp;enhancement=">View rehearsal availability</a>');
+ if(!params0.has("base")&&!params0.has("session_id")&&!params0.has("slot"))return page(calendar===standardTest?selector():calendar.minutes!==60?rehearsalSelector(calendar):'<h2>60-minute booking rehearsal</h2><p>Use the hidden Calendly test event and a fictional Stripe card.</p><a href="/api/internal-rehearsal?base=signature&amp;enhancement=">View rehearsal availability</a>');
  const token=env.CALENDLY_API_TOKEN.trim();
  if(!token||/[^\x21-\x7e]/.test(token))return page("Invalid configuration.",503);
  const get=async path=>{const r=await fetch("https://api.calendly.com/"+path,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});if(!r.ok)throw Error("Read-only request failed");return r.json();};
@@ -115,7 +128,7 @@ export async function onRequestPost({request,env}){
  stage="Calendly availability";const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
  if(!Array.isArray(data.collection)||!data.collection.some(x=>x.status==="available"&&Number.isFinite(Date.parse(x.start_time))&&new Date(x.start_time).toISOString()===slot))return page("Time unavailable. Choose another test time.",409);
  stage="Stripe customer";const c=await stripe(env,"customers",{email:"sandbox@example.com",name:"Internal technical test"},"tt-live-customer-"+nonce);
- stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",...(calendar===fullDurationTest?{"wallet_options[link][display]":"never"}:{}),customer:c.id,"metadata[purpose]":calendar.purpose,"metadata[slot]":slot,"metadata[demo_base]":m.base,"metadata[demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][demo_base]":m.base,"setup_intent_data[metadata][demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][purpose]":calendar.purpose,"setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
+ stage="Stripe checkout session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",...(calendar!==standardTest?{"wallet_options[link][display]":"never"}:{}),customer:c.id,"metadata[purpose]":calendar.purpose,"metadata[slot]":slot,"metadata[demo_base]":m.base,"metadata[demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][demo_base]":m.base,"setup_intent_data[metadata][demo_enhancement]":m.enh===""?"none":m.enh,"setup_intent_data[metadata][purpose]":calendar.purpose,"setup_intent_data[metadata][slot]":slot,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname},"tt-live-setup-"+nonce);
  stage="Checkout redirect";const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com")throw Error("Unexpected checkout host");
  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
  }catch(e){return page("<h2>Test card setup diagnostic</h2><p>Failed at: "+stage+"</p><p>"+(e.safe||"No additional safe error details")+"</p><p>No appointment or payment created.</p><a href=\""+calendar.path+"\">Retry test</a>",503);}
@@ -132,7 +145,7 @@ async function confirmInternal(env,session,calendar){
  const m=selectionFor(calendar,s.metadata.demo_base,s.metadata.demo_enhancement==="none"?"":s.metadata.demo_enhancement);
  if(!m||si.metadata?.demo_base!==s.metadata.demo_base||si.metadata?.demo_enhancement!==s.metadata.demo_enhancement)return page("Test service selection not verified.",409);
  if(si.id!==s.setup_intent||si.status!=="succeeded"||si.customer!==s.customer||si.metadata?.purpose!==calendar.purpose||si.metadata?.slot!==slot||!/^pm_[A-Za-z0-9]+$/.test(si.payment_method||"")||typeof slot!=="string"||!Number.isFinite(Date.parse(slot))||new Date(slot).toISOString()!==slot)return page("Card setup not verified.",409);
- if(calendar===fullDurationTest){
+ if(calendar!==standardTest){
  const pm=await stripe(env,"payment_methods/"+si.payment_method);
  if(pm.id!==si.payment_method||pm.customer!==si.customer||pm.type!=="card")return page("Test card attachment not verified.",409);
  }

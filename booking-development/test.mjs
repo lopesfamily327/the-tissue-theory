@@ -223,3 +223,18 @@ test("rehearsal checkout rejects canceled visits and duplicate sandbox payment a
  assert.equal((await onRequestPost({request:request(),env})).status,409);
  assert.equal(paymentCalls,1);
 });
+
+test("each additional duration pins its own hidden event, option and booking ledger", async () => {
+ const {rehearsalCalendars,matchesRehearsalCalendar}=await import("../functions/_shared/internal-rehearsal-calendar.js");
+ assert.deepEqual(rehearsalCalendars.map(c=>[c.minutes,c.service]),
+  [[60,"signature"],[75,"signature_plus"],[90,"extended"],[105,"extended_plus"]]);
+ for(const key of ["id","table","purpose","path"])assert.equal(new Set(rehearsalCalendars.map(c=>c[key])).size,4);
+ for(const calendar of rehearsalCalendars){
+  const event={uri:"https://api.calendly.com/event_types/"+calendar.id,duration:calendar.minutes,
+   secret:true,is_paid:false,locations:[{kind:"physical",location:calendar.location}]};
+  assert.equal(matchesRehearsalCalendar(event,calendar),true);
+  for(const other of rehearsalCalendars.filter(c=>c!==calendar)){
+   assert.equal(matchesRehearsalCalendar(event,other),false);
+  }
+ }
+});
