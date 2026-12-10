@@ -1,0 +1,20 @@
+name: Booking sandbox checks
+on:
+  push:
+    branches: [booking-sandbox]
+  pull_request:
+    branches: [booking-sandbox]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-default-type=module --test booking-development/test.mjs
+      - run: |
+          find functions Tissue_Theory_Coming_Soon -name '*.js' -print0 |
+            xargs -0 -n1 sh -c 'node --input-type=module --check < "$0"'
