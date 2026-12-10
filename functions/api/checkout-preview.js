@@ -1,3 +1,5 @@
+import {rehearsalCalendar} from "../_shared/internal-rehearsal-calendar.js";
+import {services} from "../_shared/service-catalog.js";
 // Owner-authorized sandbox-only payment collection. Never uses a live key.
 const H={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -11,14 +13,55 @@ const extras={"0":"Restorative Foot Massage","1":"Head & Scalp Massage","2":"Res
 async function schema(env){
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS internal_test_payments (setup_id TEXT PRIMARY KEY, amount INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('submitting','paid','review')), intent_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
 }
+const bookingSources=[
+ {table:"internal_booking_tests",purpose:"internal-calendar-test"},
+ {table:"internal_rehearsal_bookings",purpose:"internal-60-minute-rehearsal"},
+];
+async function confirmedBookings(env,setup){
+ const groups=await Promise.all(bookingSources.map(async ({table,purpose})=>{
+  const exists=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(table).first();
+  if(!exists)return [];
+  const columns="setup_id,slot,event_uri,invitee_uri,created_at";
+  const query=`SELECT ${columns} FROM ${table} WHERE status='confirmed'`;
+  const stmt=setup?env.DB.prepare(query+" AND setup_id=?").bind(setup):env.DB.prepare(query+" ORDER BY created_at DESC LIMIT 3");
+  const {results}=await stmt.all();
+  return (results||[]).map(row=>({...row,purpose}));
+ }));
+ return groups.flat().sort((a,b)=>b.created_at.localeCompare(a.created_at));
+}
+async function verifyRehearsalCalendar(env,row){
+ const base="https://api.calendly.com/scheduled_events/";
+ if(!row.event_uri?.startsWith(base)||!(/^[A-Za-z0-9-]+$/.test(row.event_uri.slice(base.length))))throw Error("Calendar reference invalid");
+ const invitees=row.event_uri+"/invitees/";
+ if(!row.invitee_uri?.startsWith(invitees)||!(/^[A-Za-z0-9-]+$/.test(row.invitee_uri.slice(invitees.length))))throw Error("Invitee reference invalid");
+ const token=env.CALENDLY_API_TOKEN?.trim();
+ if(!token||/[^\x21-\x7e]/.test(token))throw Error("Calendar unavailable");
+ const get=async url=>{
+  const response=await fetch(url,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});
+  if(!response.ok)throw Error("Calendar unavailable");
+  return (await response.json()).resource;
+ };
+ const [event,invitee]=await Promise.all([get(row.event_uri),get(row.invitee_uri)]);
+ if(event?.uri!==row.event_uri||event.event_type!=="https://api.calendly.com/event_types/"+rehearsalCalendar.id
+  ||event.status!=="active"||Date.parse(event.start_time)!==Date.parse(row.slot)
+  ||Date.parse(event.end_time)-Date.parse(event.start_time)!==rehearsalCalendar.minutes*60000
+  ||invitee?.uri!==row.invitee_uri||invitee.event!==row.event_uri||invitee.status!=="active"
+  ||invitee.rescheduled||invitee.email!=="thetissuetheory@gmail.com")throw Error("Calendar booking not verified");
+}
 async function verifyBooking(env,r){
  if(!/^seti_[A-Za-z0-9]+$/.test(r.setup_id))throw Error("Invalid reference");
  const s=await read(env,"setup_intents/"+r.setup_id);
- if(s.id!==r.setup_id||s.status!=="succeeded"||s.metadata?.purpose!=="internal-calendar-test"||s.metadata?.slot!==r.slot||!/^pm_[A-Za-z0-9]+$/.test(s.payment_method||"")||!/^cus_[A-Za-z0-9]+$/.test(s.customer||""))throw Error("Setup not verified");
+ if(s.id!==r.setup_id||s.status!=="succeeded"||s.metadata?.purpose!==r.purpose||s.metadata?.slot!==r.slot||!/^pm_[A-Za-z0-9]+$/.test(s.payment_method||"")||!/^cus_[A-Za-z0-9]+$/.test(s.customer||""))throw Error("Setup not verified");
  const p=await read(env,"payment_methods/"+s.payment_method);
  if(p.id!==s.payment_method||p.type!=="card"||p.customer!==s.customer)throw Error("Saved card not verified");
  const b=s.metadata.demo_base,e=s.metadata.demo_enhancement;
  if(!Object.hasOwn(menus,b)||!(e==="none"||Object.hasOwn(extras,e)))return {card:true,price:null,desc:"Earlier test — no service selection recorded"};
+ if(r.purpose==="internal-60-minute-rehearsal"){
+  if(b!=="signature"||e!=="none")throw Error("Unexpected rehearsal service");
+  await verifyRehearsalCalendar(env,r);
+  const service=services.signature;
+  return {card:true,price:service.cents,desc:"60-minute internal rehearsal",duration:service.minutes,extra:"None",customer:s.customer,method:s.payment_method};
+ }
  const m=menus[b];
  return {card:true,price:m[1]+(e==="none"?0:2500),desc:m[2],duration:m[0]+(e==="none"?0:15),extra:e==="none"?"None":extras[e],customer:s.customer,method:s.payment_method};
 }
@@ -28,8 +71,7 @@ export async function onRequestGet(ctx){
  const {env}=ctx;
  try{
  await schema(env);
- const t=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='internal_booking_tests'").first();
- const rows=t?(await env.DB.prepare("SELECT setup_id,slot FROM internal_booking_tests WHERE status='confirmed' ORDER BY created_at DESC LIMIT 3").all()).results||[]:[];
+ const rows=await confirmedBookings(env);
  const fmt=new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"});
  const nonce=crypto.randomUUID();
  const cards=await Promise.all(rows.map(async r=>{
@@ -68,8 +110,9 @@ export async function onRequestPost(ctx){
  const f=await request.formData();setup=f.get("setup");
  if(typeof setup!=="string"||!/^seti_[A-Za-z0-9]+$/.test(setup)||!csrf(request)||f.get("nonce")!==csrf(request)||f.get("approve")!=="yes")return page("Invalid or expired approval. Return to checkout.",403);
  await schema(env);
- const r=await env.DB.prepare("SELECT setup_id,slot FROM internal_booking_tests WHERE setup_id=? AND status='confirmed'").bind(setup).first();
- if(!r)return page("Confirmed test booking not found.",409);
+ const rows=await confirmedBookings(env,setup);
+ if(rows.length!==1)return page("Confirmed test booking not uniquely identified.",409);
+ const [r]=rows;
  const v=await verifyBooking(env,r);
  if(!v.card||v.price===null||String(v.price)!==f.get("amount"))return page("Price or card not verified. No payment attempted.",409);
  const lock=await env.DB.prepare("INSERT OR IGNORE INTO internal_test_payments(setup_id,amount,state) VALUES(?,?,'submitting')").bind(setup,v.price).run();

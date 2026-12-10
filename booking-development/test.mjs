@@ -163,3 +163,61 @@ test("60-minute confirmation revalidates the test card and reserves at most once
  assert.equal(replay.status,409);
  assert.equal(created,1);
 });
+
+test("rehearsal checkout rejects canceled visits and duplicate sandbox payment attempts", async t => {
+ const {onRequestPost}=await import("../functions/api/checkout-preview.js");
+ const {rehearsalCalendar}=await import("../functions/_shared/internal-rehearsal-calendar.js");
+ const origin="https://booking-sandbox.the-tissue-theory.pages.dev";
+ const event_uri="https://api.calendly.com/scheduled_events/rehearsal";
+ const invitee_uri=event_uri+"/invitees/test";
+ const slot="2030-01-07T15:00:00.000Z";
+ const row={setup_id:"seti_test",slot,event_uri,invitee_uri,created_at:"2026-12-10 20:00:00"};
+ let canceled=true, locked=false, paymentCalls=0;
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  if(url.endsWith("/setup_intents/seti_test"))return Response.json({
+   id:"seti_test",status:"succeeded",livemode:false,customer:"cus_test",payment_method:"pm_test",
+   metadata:{purpose:"internal-60-minute-rehearsal",slot,demo_base:"signature",demo_enhancement:"none"},
+  });
+  if(url.endsWith("/payment_methods/pm_test"))return Response.json({id:"pm_test",type:"card",customer:"cus_test",livemode:false});
+  if(url===event_uri)return Response.json({resource:{
+   uri:event_uri,event_type:"https://api.calendly.com/event_types/"+rehearsalCalendar.id,
+   status:canceled?"canceled":"active",start_time:slot,end_time:"2030-01-07T16:00:00.000Z",
+  }});
+  if(url===invitee_uri)return Response.json({resource:{uri:invitee_uri,event:event_uri,email:"thetissuetheory@gmail.com",status:"active"}});
+  assert.equal(url,"https://api.stripe.com/v1/payment_intents");
+  assert.equal(options.headers["Idempotency-Key"],"tt-test-payment-seti_test");
+  assert.equal(options.body.get("amount"),"10000");
+  paymentCalls++;
+  return Response.json({id:"pi_test",livemode:false,customer:"cus_test",payment_method:"pm_test",
+   currency:"usd",amount:10000,amount_received:10000,status:"succeeded",
+   metadata:{purpose:"internal-session-payment",setup_id:"seti_test"}});
+ });
+ const env={STRIPE_SECRET_KEY:"sk_test_example",CALENDLY_API_TOKEN:"test-token",DB:{
+  prepare(sql){
+   let args;
+   const stmt={
+    bind:(...values)=>{args=values;return stmt;},
+    first:async()=>args[0]==="internal_rehearsal_bookings"?{name:args[0]}:null,
+    all:async()=>({results:[row]}),
+    run:async()=>{
+     if(sql.startsWith("INSERT")){
+      if(locked)return {meta:{changes:0}};
+      locked=true;
+     }
+     return {meta:{changes:1}};
+    },
+   };
+   return stmt;
+  },
+ }};
+ const request=()=>new Request(origin+"/api/checkout-preview",{
+  method:"POST",headers:{Origin:origin,Cookie:"__Host-tt-pay-csrf=test-nonce","Cf-Access-Jwt-Assertion":"owner"},
+  body:new URLSearchParams({setup:"seti_test",nonce:"test-nonce",approve:"yes",amount:"10000"}),
+ });
+ assert.equal((await onRequestPost({request:request(),env})).status,503);
+ assert.equal(paymentCalls,0);
+ canceled=false;
+ assert.equal((await onRequestPost({request:request(),env})).status,303);
+ assert.equal((await onRequestPost({request:request(),env})).status,409);
+ assert.equal(paymentCalls,1);
+});
