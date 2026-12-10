@@ -1,3 +1,4 @@
+import {clientCalendarIssues} from "./_shared/client-calendar.js";
 import {calendlyRetryAt,currentCalendlyCooldown,rememberCalendlyCooldown} from "./_shared/calendly-cooldown.js";
 import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
 import {clientBookingConfig} from "./_shared/client-booking-config.js";
@@ -65,9 +66,8 @@ async function calendarAndTimes(config,service){
  const eventUri="https://api.calendly.com/event_types/"+eventId;
  const [account,result]=await Promise.all([calendly(config,"users/me"),calendly(config,"event_types/"+eventId)]);
  const event=result.resource;
- if(account.resource?.uri!==config.owner||event?.uri!==eventUri||event.profile?.owner!==config.owner
-  ||event.active!==true||event.secret!==true||event.is_paid!==false||event.duration!==services[service].minutes
-  ||event.locations?.length!==1||event.locations[0].kind!=="physical"||event.locations[0].location!==config.venue)throw Error("Calendar configuration changed");
+ if(account.resource?.uri!==config.owner||event?.active!==true||clientCalendarIssues(config,service,event).length)
+  throw Error("Calendar configuration changed");
  const start=Date.now()+day,end=start+6*day;
  const query=new URLSearchParams({event_type:eventUri,start_time:new Date(start).toISOString(),end_time:new Date(end).toISOString()});
  const availability=await calendly(config,"event_type_available_times?"+query);

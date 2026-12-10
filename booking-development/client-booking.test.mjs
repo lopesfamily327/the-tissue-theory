@@ -158,3 +158,22 @@ test("owner release keeps a hold when Calendly finds a booking or returns incomp
  assert.equal((await send()).status,303);
  assert.equal(released,1);
 });
+
+test("release checks reject a public event or mismatched duration using the same booking validation",async ()=>{
+ const {clientCalendarIssues}=await import("../functions/_shared/client-calendar.js");
+ const config=clientBookingConfig(new Request(origin+"/book"),env);
+ const event={uri:"https://api.calendly.com/event_types/"+calendar,profile:{owner},duration:60,active:false,
+  secret:true,is_paid:false,locations:[{kind:"physical",location:"Test location"}]};
+ assert.deepEqual(clientCalendarIssues(config,"signature",event),[]);
+ assert.deepEqual(clientCalendarIssues(config,"signature",{...event,secret:false,duration:75}),[
+  "Duration mismatch","Event is visible on the public Calendly profile",
+ ]);
+});
+
+test("release checks require owner access even when booking is closed",async ()=>{
+ const {onRequestGet}=await import("../functions/book-readiness.js");
+ const response=await onRequestGet({request:new Request(origin+"/book-readiness"),env:{...env,CLIENT_BOOKING_MODE:"closed"}});
+ assert.equal(response.status,403);
+ assert.match(await response.text(),/Owner sign-in is required/);
+ assert.equal(response.headers.get("Cache-Control"),"no-store");
+});
