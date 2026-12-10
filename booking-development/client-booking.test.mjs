@@ -57,7 +57,7 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
  });
  const db={prepare(sql){
   let args;
-  const stmt={bind(...values){args=values;return stmt;},first:async()=>row,run:async()=>{
+  const stmt={bind(...values){args=values;return stmt;},first:async()=>sql.includes("sqlite_master")?null:row,run:async()=>{
    if(sql.startsWith("INSERT")){
     if(row)return {meta:{changes:0}};
     const [id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,goal,enhancement,consent_version,created_at,hold_until]=args;
@@ -103,4 +103,17 @@ test("existing test bindings are accepted only on the exact owner preview host",
  assert.equal(clientBookingConfig(new Request(origin+"/book"),previewEnv),null);
  assert.equal(clientBookingConfig(preview,{...previewEnv,STRIPE_SECRET_KEY:"sk_live_fixture"}),null);
  assert.equal(clientBookingConfig(preview,{...previewEnv,CLIENT_BOOKING_MODE:"closed"}),null);
+});
+
+test("client booking pauses before Calendly and card setup during a provider cooldown",async t=>{
+ const db={prepare(sql){
+  assert.match(sql,/internal_calendly_cooldown|sqlite_master/);
+  return {bind(){return this;},first:async()=>sql.includes("sqlite_master")?{name:"internal_calendly_cooldown"}:{retry_at:Date.now()+3600000}};
+ }};
+ const url=new URL(origin+"/book?service=signature");
+ const fetch=t.mock.method(globalThis,"fetch",async()=>{assert.fail("Paused booking reached a provider");});
+ const result=await onRequest({request:new Request(url),env:{...env,CLIENT_BOOKING_DB:db}});
+ assert.equal(result.status,503);
+ assert.match(await result.text(),/Booking is temporarily paused/);
+ assert.equal(fetch.mock.callCount(),0);
 });

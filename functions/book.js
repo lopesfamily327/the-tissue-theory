@@ -1,3 +1,4 @@
+import {calendlyRetryAt,currentCalendlyCooldown,rememberCalendlyCooldown} from "./_shared/calendly-cooldown.js";
 import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
 import {clientBookingConfig} from "./_shared/client-booking-config.js";
 import {verifyOwner} from "./_shared/owner-access.js";
@@ -24,6 +25,8 @@ const page=(title,body,status=200,extra={})=>new Response(
  '<main><header><img src="/assets/logo.webp" alt=""><div>The Tissue Theory · Stafford, Virginia</div></header><h1>'+escape(title)+'</h1>'+body+
  '<p><a href="/book">Booking home</a></p></main></html>',{status,headers:{...headers,...extra}});
 const unavailable=()=>page("Booking is unavailable","<p>Please contact The Tissue Theory for assistance.</p>",503);
+const pausePage=retryAt=>page("Booking is temporarily paused",
+ "<p>Online booking is temporarily unavailable. "+(retryAt?"Please try again after "+escape(date(retryAt))+".":"Please try again later.")+"</p>",503);
 const namedService=key=>typeof key==="string"&&Object.hasOwn(services,key);
 const statusUrl=id=>path+"?booking="+id;
 const redirect=(location,extra={})=>new Response(null,{status:303,headers:{Location:location,"Cache-Control":"no-store",...extra}});
@@ -34,6 +37,14 @@ async function calendly(config,endpoint,body){
   headers:{Authorization:"Bearer "+config.calendarToken,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},
   body:body?JSON.stringify(body):undefined,
  });
+ if(response.status===429){
+  const retryAt=calendlyRetryAt(response.headers.get("Retry-After"));
+  await rememberCalendlyCooldown(config.db,retryAt);
+  const error=new Error("Calendly booking limit reached");
+  error.calendlyLimited=true;
+  error.retryAt=retryAt;
+  throw error;
+ }
  if(response.status!==(body?201:200))throw Error("Calendly unavailable");
  return response.json();
 }
@@ -113,6 +124,8 @@ function chooseService(){
 }
 
 async function renderTimes(config,service){
+ const retryAt=await currentCalendlyCooldown(config.db);
+ if(retryAt)return pausePage(retryAt);
  const {times}=await calendarAndTimes(config,service);
  if(!times.length)return page("No times are available","<p>Check back for new appointments.</p>");
  const id=crypto.randomUUID();
@@ -136,6 +149,8 @@ async function renderTimes(config,service){
 async function setup(request,config,id,form){
  const body=details(form,config);
  if(!body)return page("Check your booking details","<p>Return to booking and complete the required selections.</p>",400);
+ const retryAt=await currentCalendlyCooldown(config.db);
+ if(retryAt)return pausePage(retryAt);
  const {event,times}=await calendarAndTimes(config,body.service);
  if(!times.includes(body.slot))return page("This time is no longer available","<p>Please choose another appointment time.</p>",409);
  const now=Date.now(),end=new Date(Date.parse(body.slot)+services[body.service].minutes*60000).toISOString();
@@ -187,6 +202,8 @@ async function checkOrConfirm(config,id,confirm){
  const intent=await verifiedSetup(config,row);
  if(!intent)return page("Appointment not confirmed","<p>Card setup has not been verified. An appointment was not booked.</p>",409);
  if(!confirm)return page("Card setup complete",'<p>'+escape(date(row.start_time))+' · Due now: $0.</p><form method=post><input type=hidden name=id value="'+id+'"><input type=hidden name=action value=confirm><button>Confirm appointment</button></form>');
+ const retryAt=await currentCalendlyCooldown(config.db);
+ if(retryAt)return pausePage(retryAt);
  const {event,times}=await calendarAndTimes(config,row.service_code);
  if(!times.includes(row.start_time))return page("This time is no longer available","<p>No appointment was made. Choose a new time.</p>",409);
  const answers=questions(event,row);
@@ -231,5 +248,5 @@ export async function onRequest({request,env}){
   const form=await request.formData(),id=form.get("id");
   if(!validId(id)||cookie(request)!==id)return page("Booking form expired","<p>Open a fresh booking form.</p>",403);
   return form.get("action")==="confirm"?await checkOrConfirm(config,id,true):await setup(request,config,id,form);
- }catch{return unavailable();}
+ }catch(error){return error.calendlyLimited?pausePage(error.retryAt):unavailable();}
 }
