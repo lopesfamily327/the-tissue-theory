@@ -103,7 +103,7 @@ test("60-minute confirmation revalidates the test card and reserves at most once
  const { rehearsalCalendar } = await import("../functions/_shared/internal-rehearsal-calendar.js");
  const slot = new Date(Date.now()+3*86400000).toISOString();
  const uri = "https://api.calendly.com/event_types/"+rehearsalCalendar.id;
- const metadata = {purpose:"internal-60-minute-rehearsal",slot,demo_base:"signature",demo_enhancement:"none"};
+ const metadata = {purpose:"internal-60-minute-rehearsal",slot,demo_base:"signature",demo_enhancement:"none",first_visit:"yes",demo_goal:"mobility",policy:"accepted"};
  let created = 0;
  let status = null;
  const event = "https://api.calendly.com/scheduled_events/test-event";
@@ -123,6 +123,7 @@ test("60-minute confirmation revalidates the test card and reserves at most once
   if(url===uri)return Response.json({resource:{
    uri,active:true,secret:true,duration:60,is_paid:false,
    locations:[{kind:"physical",location:rehearsalCalendar.location}],
+   custom_questions:[{name:"Please share anything that will help prepare for our meeting.",position:0,enabled:true,required:false}],
   }});
   if(url.includes("event_type_available_times?"))return Response.json({collection:[{status:"available",start_time:slot}]});
   assert.equal(url,"https://api.calendly.com/invitees");
@@ -130,9 +131,10 @@ test("60-minute confirmation revalidates the test card and reserves at most once
   const payload=JSON.parse(options.body);
   assert.equal(payload.event_type,uri);
   assert.equal(payload.start_time,slot);
+  assert.match(payload.questions_and_answers[0].answer,/Goal: General mobility/);
   created++;
   return Response.json({resource:{
-   status:"active",email:payload.invitee.email,event,uri:event+"/invitees/test-invitee",
+   status:"active",email:payload.invitee.email,event,uri:event+"/invitees/test-invitee",questions_and_answers:payload.questions_and_answers,
   }},{status:201});
  });
  const env={CALENDLY_API_TOKEN:"test-token",STRIPE_SECRET_KEY:"sk_test_example",DB:{
@@ -158,7 +160,9 @@ test("60-minute confirmation revalidates the test card and reserves at most once
  });
  const response=await onRequestPost({request:request(),env});
  assert.equal(response.status,200);
- assert.match(await response.text(),/Internal test appointment confirmed/);
+ const confirmation=await response.text();
+ assert.match(confirmation,/Internal test appointment confirmed/);
+ assert.match(confirmation,/Calendly intake answers: verified/);
  const replay=await onRequestPost({request:request(),env});
  assert.equal(replay.status,409);
  assert.equal(created,1);
@@ -306,4 +310,18 @@ test("abandoned rehearsal recovery reports incomplete setup without creating an 
  assert.equal(response.status,409);
  assert.match(await response.text(),/Appointment not confirmed/);
  assert.equal(writes,0);
+});
+
+
+test("intake maps to configured Calendly positions and blocks unknown required fields", async () => {
+ const {rehearsalIntake}=await import("../functions/_shared/rehearsal-intake.js");
+ const first={name:"Is this your first visit? ",position:4,enabled:true,required:true,answer_choices:["Yes","No"]};
+ const enhancement={name:"Which enhancement would you prefer? ",position:7,enabled:true,required:true,answer_choices:["Head and Scalp Massage"]};
+ const metadata={policy:"accepted",first_visit:"no",demo_goal:"none",demo_enhancement:"1"};
+ assert.deepEqual(rehearsalIntake([first,enhancement],metadata,"sandbox@example.com"),[
+  {question:first.name,position:4,answer:"No"},
+  {question:enhancement.name,position:7,answer:"Head and Scalp Massage"},
+ ]);
+ assert.equal(rehearsalIntake([{...first,name:"Unexpected required field"}],metadata,"sandbox@example.com"),null);
+ assert.equal(rehearsalIntake([first],{...metadata,policy:"missing"},"sandbox@example.com"),null);
 });

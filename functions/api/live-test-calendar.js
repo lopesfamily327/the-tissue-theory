@@ -1,4 +1,5 @@
 // Internal test only. Explicit confirmation creates one technical calendar event; never charges.
+import {rehearsalIntake,sandboxGoals} from "../_shared/rehearsal-intake.js";
 import {services} from "../_shared/service-catalog.js";
 import {matchesRehearsalCalendar,rehearsalCalendars} from "../_shared/internal-rehearsal-calendar.js";
 
@@ -57,7 +58,6 @@ function rehearsalSelector(calendar){
 }
 
 const bookingPath="/api/booking-rehearsal";
-const sandboxGoals={none:"Prefer not to answer",relaxation:"General relaxation",mobility:"General mobility"};
 
 function unifiedBooking(request){
  const url=new URL(request.url);
@@ -233,7 +233,9 @@ async function confirmInternal(env,session,calendar){
  const get=async p=>{const r=await fetch("https://api.calendly.com/"+p,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"manual"});if(!r.ok)throw Error("Calendly read failed");return r.json();};
  const account=await get("users/me"),e=(await get("event_types/"+calendar.id)).resource;
  const {location}=calendar;
- if(account.resource?.uri!=="https://api.calendly.com/users/a02cbff4-f890-486c-b68a-1a74a718b843"||!calendarMatches(calendar,e)||!e.locations?.some(x=>x.kind==="physical"&&x.location===location)||e.custom_questions?.some(x=>x.enabled&&x.required))return page("Internal event settings changed. Booking blocked.",409);
+ if(account.resource?.uri!=="https://api.calendly.com/users/a02cbff4-f890-486c-b68a-1a74a718b843"||!calendarMatches(calendar,e)||!e.locations?.some(x=>x.kind==="physical"&&x.location===location)||(calendar===standardTest&&e.custom_questions?.some(x=>x.enabled&&x.required)))return page("Internal event settings changed. Booking blocked.",409);
+ const answers=calendar===standardTest?[]:rehearsalIntake(e.custom_questions||[],si.metadata,email);
+ if(!answers)return page("A required Calendly test question could not be matched. No appointment created.",409);
  const start=new Date(Date.now()+86400000+60000),end=new Date(start.getTime()+6*86400000);
  if(Date.parse(slot)<start.getTime()||Date.parse(slot)>=end.getTime())return page("Choose a fresh test time.",409);
  const data=await get("event_type_available_times?"+new URLSearchParams({event_type:uri,start_time:start.toISOString(),end_time:end.toISOString()}));
@@ -243,12 +245,14 @@ async function confirmInternal(env,session,calendar){
  if(lock.meta?.changes!==1)return page("Test already attempted. No duplicate submitted.",409);
  stage="Calendly booking";
  try{
- const r=await fetch("https://api.calendly.com/invitees",{method:"POST",redirect:"manual",headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({event_type:uri,start_time:slot,invitee:{name:"Internal Technical Test",email,timezone:"America/New_York"},location:{kind:"physical",location}})});
+ const r=await fetch("https://api.calendly.com/invitees",{method:"POST",redirect:"manual",headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({event_type:uri,start_time:slot,invitee:{name:"Internal Technical Test",email,timezone:"America/New_York"},location:{kind:"physical",location},...(answers.length?{questions_and_answers:answers}:{})})});
  if(r.status!==201){await env.DB.prepare(`UPDATE ${calendar.table} SET status='needs_review' WHERE setup_id=?`).bind(si.id).run();return page("Calendly returned HTTP "+r.status+". Check Calendly before retrying; duplicate protection is active.",503);}
  const x=(await r.json()).resource;
  if(x?.status!=="active"||x.email!==email||!/^https:\/\/api\.calendly\.com\/scheduled_events\/[A-Za-z0-9-]+$/.test(x.event||"")||typeof x.uri!=="string"||!x.uri.startsWith(x.event+"/invitees/"))throw Error("Unexpected confirmation");
+ const intakeVerified=answers.length>0&&answers.every(expected=>x.questions_and_answers?.some(actual=>
+  actual.position===expected.position&&actual.answer?.trim()===expected.answer.trim()));
  await env.DB.prepare(`UPDATE ${calendar.table} SET status='confirmed',event_uri=?,invitee_uri=? WHERE setup_id=? AND status='submitting'`).bind(x.event,x.uri,si.id).run();
- return page('<h2>Internal test appointment confirmed.</h2>'+summary(m,calendar)+'<section><h3>'+dateFmt.format(new Date(slot))+'</h3><p>'+timeFmt.format(new Date(slot))+' Eastern · '+calendar.minutes+' minutes</p><p>Stripe test card: verified</p><p>Calendly appointment: created</p><p>Test ledger: recorded</p><p>Confirmation destination: business inbox</p><p>Amount charged: $0</p></section><p>Check your Calendly calendar and business inbox. This is not a massage appointment.</p>');
+ return page('<h2>Internal test appointment confirmed.</h2>'+summary(m,calendar)+'<section><h3>'+dateFmt.format(new Date(slot))+'</h3><p>'+timeFmt.format(new Date(slot))+' Eastern · '+calendar.minutes+' minutes</p><p>Stripe test card: verified</p><p>Calendly appointment: created</p><p>Test ledger: recorded</p><p>Confirmation destination: business inbox</p><p>Amount charged: $0</p>'+(answers.length?'<p>Calendly intake answers: '+(intakeVerified?'verified':'sent for verification')+'</p>':'')+'</section><p>Check your Calendly calendar and business inbox. This is not a massage appointment.</p>');
  }catch{await env.DB.prepare(`UPDATE ${calendar.table} SET status='needs_review' WHERE setup_id=? AND status='submitting'`).bind(si.id).run();return page("Booking result uncertain. Check Calendly before retrying. No duplicate request will be submitted for this slot.",503);}
  }catch{return page("Internal test stopped at: "+stage+". Check Calendly before retrying if a booking was attempted.",503);}
 }
