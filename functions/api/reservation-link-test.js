@@ -12,21 +12,24 @@ async function stripe(env,path,params,key){
  const headers={Authorization:"Bearer "+token,Accept:"application/json"};
  if(params){headers["Content-Type"]="application/x-www-form-urlencoded";headers["Idempotency-Key"]=key;}
  const r=await fetch("https://api.stripe.com/v1/"+path,{method:params?"POST":"GET",headers,body:params?new URLSearchParams(params):undefined,redirect:"manual"});
- if(!r.ok)throw Error("Stripe request failed");const d=await r.json();if(d.livemode!==false)throw Error("Not a test object");return d;
+ let d;try{d=await r.json();}catch{throw Object.assign(Error("Stripe response"),{safe:"Non-JSON response HTTP "+r.status});}
+ if(!r.ok)throw Object.assign(Error("Stripe request"),{safe:[r.status,d.error?.type,d.error?.code,d.error?.param].filter(x=>typeof x==="number"||(typeof x==="string"&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(x))).join(" / ")});
+ if(d.livemode!==false)throw Object.assign(Error("Mode check"),{safe:"Response did not explicitly confirm test mode"});return d;
 }
 export async function onRequest({request,env}){
  const u=new URL(request.url),owner=await verifyOwner(request,env);
  if(!owner.ok||!u.hostname.endsWith(".the-tissue-theory.pages.dev")||!env.STRIPE_SECRET_KEY?.trim().startsWith("sk_test_"))return page("Private test only.",403);
+ let stage="Request validation";
  try{
  if(request.method==="GET"){
  const session=u.searchParams.get("session_id");
  if(session){
  if(!/^cs_test_[A-Za-z0-9]+$/.test(session))return page("Invalid test reference.",400);
- const s=await stripe(env,"checkout/sessions/"+session);
+ stage="Read Checkout Session";const s=await stripe(env,"checkout/sessions/"+session);
  if(s.mode!=="setup"||s.status!=="complete"||s.metadata?.purpose!=="fictional-reservation-link"||!/^seti_[A-Za-z0-9]+$/.test(s.setup_intent||""))return page("Setup not verified.",409);
- const si=await stripe(env,"setup_intents/"+s.setup_intent),m=selection(s.metadata.base,s.metadata.extra),ref=s.metadata.reservation;
+ stage="Read SetupIntent";const si=await stripe(env,"setup_intents/"+s.setup_intent),m=selection(s.metadata.base,s.metadata.extra),ref=s.metadata.reservation;
  if(!m||!/^[-0-9a-f]{36}$/.test(ref||"")||si.status!=="succeeded"||si.customer!==s.customer||!/^cus_[A-Za-z0-9]+$/.test(s.customer||"")||!/^pm_[A-Za-z0-9]+$/.test(si.payment_method||"")||["purpose","reservation","base","extra"].some(k=>si.metadata?.[k]!==s.metadata[k]))return page("Reservation linkage not verified.",409);
- const [c,p]=await Promise.all([stripe(env,"customers/"+s.customer),stripe(env,"payment_methods/"+si.payment_method)]);
+ stage="Read customer and card";const [c,p]=await Promise.all([stripe(env,"customers/"+s.customer),stripe(env,"payment_methods/"+si.payment_method)]);
  if(c.name!=="Jane Test"||c.email!=="jane@example.com"||c.metadata?.reservation!==ref||c.metadata?.purpose!=="fictional-reservation-link"||p.customer!==c.id||p.type!=="card")return page("Client or card linkage not verified.",409);
  return page('<section><h2>Reservation and test card linked</h2>'+summary(m)+'<p>Reference: '+esc(ref)+'</p><p>Stripe customer, Checkout Session, SetupIntent and attached test card verified against the same reservation reference.</p><p>No calendar appointment created. No charge. No client email sent.</p></section>');
  }
@@ -40,10 +43,10 @@ export async function onRequest({request,env}){
  const f=new URLSearchParams(raw),nonce=f.get("nonce"),cookie=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-tt-link-csrf="))?.slice("__Host-tt-link-csrf=".length),m=selection(f.get("base"),f.get("extra"));
  if(!m||!/^[-0-9a-f]{36}$/.test(nonce||"")||cookie!==nonce||f.get("consent")!=="yes")return page("Invalid or expired test form.",400);
  const metadata={purpose:"fictional-reservation-link",reservation:nonce,base:m.base,extra:m.extra};
- const c=await stripe(env,"customers",{name:"Jane Test",email:"jane@example.com",...Object.fromEntries(Object.entries(metadata).map(([k,v])=>["metadata["+k+"]",v]))},"tt-link-customer-"+nonce);
+ stage="Create test customer";const c=await stripe(env,"customers",{name:"Jane Test",email:"jane@example.com",...Object.fromEntries(Object.entries(metadata).map(([k,v])=>["metadata["+k+"]",v]))},"tt-link-customer-"+nonce);
  if(!/^cus_[A-Za-z0-9]+$/.test(c.id||""))throw Error("Unexpected customer");
- const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","payment_method_types[0]":"card",customer:c.id,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname,...Object.fromEntries(Object.entries(metadata).flatMap(([k,v])=>[["metadata["+k+"]",v],["setup_intent_data[metadata]["+k+"]",v]]))},"tt-link-session-"+nonce);
- const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com"||!/^cs_test_/.test(s.id||""))throw Error("Unexpected checkout");
+ stage="Create test Checkout Session";const s=await stripe(env,"checkout/sessions",{mode:"setup",currency:"usd","allowed_payment_method_types[0]":"card",customer:c.id,success_url:u.origin+u.pathname+"?session_id={CHECKOUT_SESSION_ID}",cancel_url:u.origin+u.pathname,...Object.fromEntries(Object.entries(metadata).flatMap(([k,v])=>[["metadata["+k+"]",v],["setup_intent_data[metadata]["+k+"]",v]]))},"tt-link-session-"+nonce);
+ stage="Verify Checkout redirect";const target=new URL(s.url);if(target.protocol!=="https:"||target.hostname!=="checkout.stripe.com"||!/^cs_test_/.test(s.id||""))throw Error("Unexpected checkout");
  return new Response(null,{status:303,headers:{Location:target.href,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
- }catch{return page("Test integration unavailable. No charge or calendar appointment was attempted. A Stripe test object may have been created; inspect the sandbox before retrying.",503);}
+ }catch(e){return page("<h2>Test integration diagnostic</h2><p>Failed at: "+esc(stage)+"</p><p>"+esc(e.safe||"No additional safe error details")+"</p><p>No charge or calendar appointment was attempted. Test objects may exist.</p><p><a href=\"/api/reservation-link-test\">Start a fresh test</a></p>",503);}
 }
