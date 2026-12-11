@@ -41,7 +41,7 @@ node --experimental-default-type=module --test booking-development/*.test.mjs bo
 | Booking to Business Desk | Both current appointments appeared in the deployed Desk. The Desk verified the 90-minute booking with Calendly and prevented checkout before its end. Both hidden event types were turned off after the tests. |
 | Mobile | Client form passed at 320, 375 and 414 CSS pixels with mocked availability. Hosted Stripe and mobile return recovery still need verification. |
 
-- [ ] Confirm current rehearsal delivery in the client and business inboxes for either of the two December bookings. Both provider bookings already exist, so this needs no repeat appointment.
+- [x] Owner confirmed receipt of both the client confirmation and the business notification for the current rehearsal.
 - [ ] Verify hosted Stripe card setup and return recovery on mobile.
 - [ ] Complete one test checkout on the 90-minute booking after noon Eastern on December 16. Verify the report, duplicate prevention and refund refresh against Stripe Sandbox.
 - [ ] Verify production configuration and the rollback target on the approved release. Keep public booking closed until explicitly approved.
