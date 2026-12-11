@@ -9,13 +9,34 @@ The client route is `/book`. The private owner view is `/book-desk`. The coming-
 - Verify each duration with actual provider availability, delivery of intake answers, separate notification delivery, booking recovery after closing Stripe, overlap rejection, replay rejection, and owner-side handling of uncertain requests. Repeat on a phone through hosted card setup.
 - Plan an expiry cleanup job for abandoned holds, audit retained records and review unresolved holds with Calendly. The private owner view can release eligible review holds after a complete Calendly lookup confirms no active appointment for the invitee at that time. Confirmed and in-progress records cannot be released through this action. Run the product and data-retention checks before accepting real client data.
 
-## Activate after explicit approval
+## Production settings to verify
 
-- Configure the canonical public domain in `CLIENT_BOOKING_HOST`. In production only, bind a dedicated production D1 database, set a live Stripe secret in `CLIENT_BOOKING_STRIPE_KEY`, and map the four real hidden Calendly event IDs, office location, owner and token. Keep the mode closed during setup. Run the owner-only `/book-readiness` page on the public domain before launch. It checks the booking schema, Stripe mode, Calendly account and all four event configurations without creating an appointment or processing a payment.
-- Protect `/book-desk` and `/book-readiness` with Cloudflare Access and verify that unauthenticated visitors cannot access it. Set a separate random `CLIENT_BOOKING_RATE_LIMIT_KEY` in production secret storage before enabling booking. The request budget uses short-lived, keyed hashes instead of raw IP addresses. Apply the current booking schema to install the throttle table. Configure an edge rate limit for additional protection. Review the appointment, cancellation consent and data retention copy before publication.
-- Enable the real Calendly services only after approval and verify their availability, question configuration and confirmation notifications. Confirm that only the intended client workflow shares the event links.
-- Set `CLIENT_BOOKING_MODE=live` only on the approved production environment once the preflight passes. Verify the correct domain redirects the home page to /brochure/ and that brochure booking buttons open /book. The live mode serves these navigation changes on the canonical host.
-- Use /book-desk after the appointment to verify Calendly, confirm attendance and authorization, and collect the session price on the saved card or record an external receipt. The booking route saves the card with $0 due. Keep cancellation fee decisions separate and unpaid in the Desk. Apply the updated schema to create client_booking_payments before release.
+Keep the production booking mode closed while staging the approved release. Enter actual secrets in Cloudflare Pages so they never appear in GitHub or the release log.
+
+| Pages setting or binding | Expected value |
+| --- | --- |
+| `CLIENT_BOOKING_MODE` | `closed` while staging, `live` when approved, `paused` to stop public booking while retaining Desk access |
+| `CLIENT_BOOKING_HOST` | Exact canonical site hostname, without a scheme, slash or path |
+| `CLIENT_BOOKING_DB` | Dedicated production D1 binding. Apply `booking-development/client-booking-schema.sql`. |
+| `CLIENT_BOOKING_STRIPE_KEY` | Production Stripe secret, entered directly in Pages |
+| `CLIENT_BOOKING_RATE_LIMIT_KEY` | Independent secret, 32–128 letters, digits, underscores or hyphens |
+| `CLIENT_BOOKING_CALENDLY_TOKEN` | Token for the account that owns the production events |
+| `CLIENT_BOOKING_CALENDLY_OWNER` | Calendly API user URI for that owner |
+| `CLIENT_BOOKING_CALENDLY_LOCATION` | Exact physical location text used on the production event types |
+| `CLIENT_BOOKING_EVENT_60` and `CLIENT_BOOKING_EVENT_75` | Signature and Signature + Enhancement UUIDs, respectively |
+| `CLIENT_BOOKING_EVENT_90` and `CLIENT_BOOKING_EVENT_105` | Extended and Extended + Enhancement UUIDs, respectively |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCESS_OWNER_EMAIL` | Access issuer URL, accepted application audience and authorized owner email |
+
+Use the same accepted Access audience on both protected routes, `/book-readiness` and `/book-desk`. Leave `/book` accessible to clients at launch. Use the dedicated preview settings and hidden rehearsal event types on the sandbox deployment.
+
+## Release sequence
+
+1. Record the approved commit and the existing coming-soon deployment as the rollback target. Verify the canonical hostname and the intended redirect behavior for alternate domains.
+2. Stage the release with booking closed. While signed out, verify the home page and closed booking route. Verify the owner routes are protected. Sign in as owner and open `/book-readiness` to check the production database, Stripe mode, calendar owner, durations, location and intake questions. A correctly configured inactive event can pass this preflight while booking is closed.
+3. After explicit launch approval, enable the four verified hidden Calendly event types. Check their availability and confirmation settings. Set `CLIENT_BOOKING_MODE=live` on the approved production Pages deployment.
+4. Verify that the canonical home page redirects to `/brochure/`, the brochure booking buttons open `/book`, and the owner routes still require authentication. Review the four services, prices, durations, enhancement choices, times and $0 booking copy. Run the signed-in readiness check again. Use the pause procedure if a required check fails.
+5. Use `/book-desk` after appointments to check attendance and payment authorization. Reconcile ambiguous outcomes in Stripe before accepting another payment. Cancellation reviews appear separately from receipts.
+
 ## Pause and rollback
 
 1. Set the production Pages variable `CLIENT_BOOKING_MODE=paused`, then deploy that configuration. Keep the last known good commit recorded before release. If a code regression prevents the pause deployment, roll back to the verified coming-soon deployment.
