@@ -309,3 +309,18 @@ test("pause closes public booking while preserving the protected owner desk",asy
  assert.equal((await onRequestGet({request:desk,env:paused})).status,403);
  assert.equal(clientBookingConfig(desk,{...paused,CLIENT_BOOKING_MODE:"closed"},{ownerDesk:true}),null);
 });
+
+test("only the configured live host redirects the home page to the brochure",async()=>{
+ const {onRequest:site}=await import("../functions/_middleware.js");
+ const next=async()=>new Response("Coming soon");
+ const request=new Request(origin+"/");
+ const active=await site({request,env,next});
+ assert.equal(active.status,302);
+ assert.equal(active.headers.get("Location"),"/brochure/");
+ assert.equal(active.headers.get("Cache-Control"),"no-store");
+ for(const settings of [{...env,CLIENT_BOOKING_MODE:"paused"},{...env,CLIENT_BOOKING_MODE:"closed"},{...env,CLIENT_BOOKING_DB:undefined}]){
+  assert.equal(await (await site({request,env:settings,next})).text(),"Coming soon");
+ }
+ const preview=new Request("https://booking-sandbox.the-tissue-theory.pages.dev/");
+ assert.equal(await (await site({request:preview,env,next})).text(),"Coming soon");
+});
