@@ -66,3 +66,57 @@ test("SQLite allows only one outcome per confirmed appointment and excludes fees
  assert.equal(db.prepare("SELECT SUM(cents) AS total FROM client_booking_outcomes WHERE decision IN ('check','venmo')").get().total,10000);
  db.close();
 });
+
+test("interrupted Stripe request reconciles to one charge and tracks a partial refund",async t=>{
+ const {collectCard,refreshCard}=await import("../functions/_shared/desk-stripe.js");
+ const sql=new DatabaseSync(":memory:");
+ t.after(()=>sql.close());
+ sql.exec(readFileSync(new URL("./client-booking-schema.sql",import.meta.url),"utf8"));
+ const visit={...row,id:"booking",stripe_setup:"seti_test",stripe_customer:"cus_test",payment_amount:10000};
+ sql.prepare(`INSERT INTO client_booking_requests
+  (id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,consent_version,
+  created_at,hold_until,calendly_event,calendly_invitee,status,stripe_setup,stripe_customer)
+  VALUES (?,'signature',?,?,'Test','Client',?,'2025550142','yes','test',0,1,?,?,'confirmed',?,?)`)
+  .run(visit.id,row.start_time,row.end_time,row.email,event,person,visit.stripe_setup,visit.stripe_customer);
+ const db={prepare(query){return {bind:(...args)=>({run:()=>({meta:sql.prepare(query).run(...args)})})};}};
+ const settings={db,live:false,stripeKey:"sk_test_fixture"};
+ const intent={id:"pi_test",livemode:false,customer:visit.stripe_customer,payment_method:"pm_test",currency:"usd",
+  amount:10000,amount_received:10000,status:"succeeded",latest_charge:"ch_test",
+  metadata:{purpose:"tissue-theory-session-payment",booking_id:visit.id}};
+ let writes=0,refund=0,wrongMode=false;
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  assert.equal(new URL(url).origin,"https://api.stripe.com");
+  if(url.endsWith("/setup_intents/seti_test"))return Response.json({
+   id:visit.stripe_setup,customer:visit.stripe_customer,status:"succeeded",livemode:wrongMode,
+   payment_method:"pm_test",metadata:{booking_id:visit.id},
+  });
+  if(url.endsWith("/payment_methods/pm_test"))return Response.json({id:"pm_test",customer:visit.stripe_customer,type:"card",livemode:false});
+  if(url.includes("payment_intents?"))return Response.json({data:writes?[intent]:[],has_more:false});
+  if(url.endsWith("/payment_intents")&&options.method==="POST"){
+   assert.equal(options.headers["Idempotency-Key"],"tt-desk-session-booking");
+   assert.equal(options.body.get("amount"),"10000");
+   assert.equal(options.body.get("off_session"),"true");
+   writes++;
+   throw Error("Connection interrupted after Stripe accepted");
+  }
+  if(url.endsWith("/payment_intents/pi_test"))return Response.json(intent);
+  assert.ok(url.endsWith("/charges/ch_test"));
+  return Response.json({id:"ch_test",payment_intent:intent.id,livemode:false,customer:visit.stripe_customer,
+   paid:true,currency:"usd",amount_captured:10000,amount_refunded:refund});
+ });
+ wrongMode=true;
+ assert.equal(await collectCard(settings,visit,"10000"),"ineligible");
+ wrongMode=false;
+ const results=await Promise.all([collectCard(settings,visit,"10000"),collectCard(settings,visit,"10000")]);
+ assert.equal(results.filter(result=>result==="submitted").length,1);
+ assert.equal(writes,1);
+ assert.equal(sql.prepare("SELECT state FROM client_booking_payments").get().state,"review");
+ assert.equal(sql.prepare(recordSQL).run("ended","check",10000,1,visit.id,event,person,"signature").changes,0);
+ assert.equal(await refreshCard(settings,visit),true);
+ refund=2500;
+ assert.equal(await refreshCard(settings,{...visit,intent_id:"pi_test"}),true);
+ const saved=sql.prepare("SELECT state,amount,refunded,intent_id FROM client_booking_payments").get();
+ assert.deepEqual({...saved},{state:"paid",amount:10000,refunded:2500,intent_id:"pi_test"});
+ assert.equal(await collectCard(settings,visit,"10000"),"ineligible");
+ assert.equal(writes,1);
+});

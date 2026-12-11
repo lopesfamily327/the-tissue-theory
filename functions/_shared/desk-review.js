@@ -42,4 +42,5 @@ export function resolution(row,state,choice){
 export const recordSQL=`INSERT OR IGNORE INTO client_booking_outcomes
  (booking_id,occurrence,decision,cents,recorded_at)
  SELECT id,?,?,?,? FROM client_booking_requests WHERE id=? AND status='confirmed'
- AND calendly_event=? AND calendly_invitee=? AND service_code=?`;
+ AND calendly_event=? AND calendly_invitee=? AND service_code=?
+ AND NOT EXISTS (SELECT 1 FROM client_booking_payments WHERE booking_id=client_booking_requests.id)`;

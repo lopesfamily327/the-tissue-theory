@@ -263,7 +263,7 @@ test("signed owner review checks for a reschedule between display and save",asyn
  sql.prepare("INSERT INTO client_booking_requests(id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,consent_version,created_at,hold_until,calendly_event,calendly_invitee,status) VALUES (?,'signature',?,?,'Test','Client','fake@example.com','2025550142','yes','test',0,1,?,?,'confirmed')").run(id,start,end,event,person);
  const db={prepare(query){
   const statement=sql.prepare(query);
-  return {all:()=>({results:statement.all()}),bind:(...args)=>({first:()=>statement.get(...args),run:()=>({meta:statement.run(...args)})})};
+  return {first:()=>statement.get(),all:()=>({results:statement.all()}),bind:(...args)=>({first:()=>statement.get(...args),run:()=>({meta:statement.run(...args)})})};
  }};
  const settings={...env,CLIENT_BOOKING_DB:db,ACCESS_TEAM_DOMAIN:issuer,ACCESS_AUD:aud,ACCESS_OWNER_EMAIL:ownerEmail};
  let moved=false;

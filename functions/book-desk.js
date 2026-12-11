@@ -1,3 +1,4 @@
+import {collectCard,refreshCard} from "./_shared/desk-stripe.js";
 import {inspectVisit,resolution,recordSQL} from "./_shared/desk-review.js";
 import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
 import {clientBookingConfig} from "./_shared/client-booking-config.js";
@@ -24,13 +25,28 @@ const labels={check:"Check received",venmo:"Venmo received",waive:"First inciden
 const visitLabels={upcoming:"Appointment has not ended",ended:"Appointment time has passed. Verify attendance and payment before recording a receipt.",
  rescheduled:"Rescheduled. Check the replacement appointment in Calendly.",manual:"Check this appointment in Calendly before taking any action.",
  timely_cancel:"Canceled with at least 24 hours’ notice",late_cancel:"Late cancellation",no_show:"Calendly marked this visit as a no-show"};
+const redirect=()=>new Response(null,{status:303,headers:{Location:"/book-desk","Cache-Control":"no-store"}});
 const hidden=(id,nonce)=>'<input type=hidden name=id value="'+escape(id)+'"><input type=hidden name=nonce value="'+escape(nonce)+'">';
 async function reviewVisit(config,row,form,nonce){
  const back='<p><a href="/book-desk">Return to Client bookings</a></p>';
- if(!row||row.status!=="confirmed"||row.decision)return reply("<p>Unavailable or already recorded.</p>"+back,409);
+ if(row?.payment_state){
+  if(form.get("action")!=="refresh-card")return reply("<p>Card checkout already started. Use Refresh Stripe status.</p>"+back,409);
+  try{
+   if(await refreshCard(config,row))return redirect();
+  }catch{}
+  return reply("<p>Stripe has yet to verify the payment and refund totals. Review Stripe before arranging another payment. Checkout stays locked.</p>"+back,409);
+ }
+ if(!row||row.status!=="confirmed"||row.decision||form.get("action")==="refresh-card")return reply("<p>Unavailable or already recorded.</p>"+back,409);
  let state;
  try{state=await inspectVisit(config,row);}catch{return reply("<p>Calendly could not verify this appointment. Checkout is paused.</p>"+back,503);}
  const summary="<h2>"+escape(visitLabels[state])+"</h2><p>"+escape(row.first_name)+" "+escape(row.last_name)+" · "+escape(dates.format(new Date(row.start_time)))+" ET · "+escape(services[row.service_code].name)+"</p>";
+ if(form.get("action")==="charge-card"){
+  if(state!=="ended"||form.get("card_authorized")!=="yes")return reply("<p>Verify attendance and card authorization before collecting payment.</p>"+back,409);
+  const result=await collectCard(config,row,form.get("price"));
+  if(result!=="submitted")return reply("<p>Card checkout unavailable. Check the saved card, prior payments and Desk records.</p>"+back,409);
+  try{await refreshCard(config,{...row,payment_amount:services[row.service_code].cents});}catch{}
+  return redirect();
+ }
  if(form.get("action")==="record"){
   const result=resolution(row,state,form.get("choice"));
   if(!result||form.get("state")!==state||form.get("verified")!=="yes")return reply("<p>Review the current appointment before recording a decision.</p>"+back,409);
@@ -44,7 +60,12 @@ async function reviewVisit(config,row,form,nonce){
  }).join("");
  const customer=state==="ended"&&/^cus_[A-Za-z0-9]+$/.test(row.stripe_customer||"")?
   '<p><a href="https://dashboard.stripe.com/'+(config.live?"":"test/")+'customers/'+row.stripe_customer+'">Review Stripe customer and prior payments</a></p>':"";
- return reply(summary+customer+(options?'<form method=post>'+hidden(row.id,nonce)+'<input type=hidden name=state value="'+state+'"><fieldset><legend>Record once · no card charge</legend>'+options+
+ const price=services[row.service_code].cents;
+ const card=state==="ended"&&row.stripe_setup&&customer?
+  '<form method=post>'+hidden(row.id,nonce)+'<input type=hidden name=price value="'+price+'"><fieldset><legend>Saved card</legend>'+
+  '<label><input type=checkbox required name=card_authorized value=yes> I verified attendance, client authorization and that payment is outstanding.</label>'+
+  '<button name=action value=charge-card>Charge '+(config.live?"":"test ")+'card '+currency.format(price/100)+'</button></fieldset></form>':"";
+ return reply(summary+customer+card+(options?'<form method=post>'+hidden(row.id,nonce)+'<input type=hidden name=state value="'+state+'"><fieldset><legend>Record once · no card charge</legend>'+options+
   '<label><input required type=checkbox name=verified value=yes> I verified the client history and any payment received. This entry is final.</label></fieldset><button name=action value=record>Save record</button></form>':"")+back);
 }
 
@@ -56,8 +77,8 @@ export async function onRequestGet({request,env}){
   await ensurePreviewBookingSchema(config);
   const nonce=crypto.randomUUID();
   const result=await config.db.prepare(
-   "SELECT b.id,b.service_code,b.start_time,b.first_name,b.last_name,b.email,b.first_visit,b.goal,b.enhancement,b.stripe_customer,b.status,b.hold_until,o.decision,o.cents,r.verified_at AS released_at "+
-   "FROM client_booking_requests b LEFT JOIN client_booking_releases r ON r.booking_id=b.id LEFT JOIN client_booking_outcomes o ON o.booking_id=b.id "+
+   "SELECT b.id,b.service_code,b.start_time,b.first_name,b.last_name,b.email,b.first_visit,b.goal,b.enhancement,b.stripe_customer,b.status,b.hold_until,o.decision,o.cents,p.state AS payment_state,p.amount AS payment_amount,p.refunded,p.checked_at,r.verified_at AS released_at "+
+   "FROM client_booking_requests b LEFT JOIN client_booking_releases r ON r.booking_id=b.id LEFT JOIN client_booking_outcomes o ON o.booking_id=b.id LEFT JOIN client_booking_payments p ON p.booking_id=b.id "+
    "WHERE b.status IN ('confirmed','review','submitting') ORDER BY b.start_time DESC LIMIT 75"
   ).all();
   const states={confirmed:"Originally confirmed",review:"Needs review",submitting:"Booking submitted; verify its status"};
@@ -69,7 +90,10 @@ export async function onRequestGet({request,env}){
     row.first_visit==="yes"?"First visit":"Returning client",row.goal&&"Goal: "+row.goal,
     row.enhancement&&"Enhancement: "+row.enhancement
    ].filter(Boolean).map(escape).join(" · ")+"</p>":"";
-   const accountLink=row.decision?"<p>"+escape(labels[row.decision])+" · "+currency.format(row.cents/100)+"</p>":
+   const cardStatus=row.payment_state?
+    "<p>"+(row.payment_state==="paid"?"Card collected "+currency.format(row.payment_amount/100)+" · Refunded "+currency.format(row.refunded/100)+" · Checked "+escape(dates.format(new Date(row.checked_at)))+" ET":"Card payment needs verification")+"</p>"+
+    '<form method=post>'+hidden(row.id,nonce)+'<button name=action value=refresh-card>Refresh Stripe status</button></form>':"";
+   const accountLink=row.payment_state?cardStatus:row.decision?"<p>"+escape(labels[row.decision])+" · "+currency.format(row.cents/100)+"</p>":
     row.status==="confirmed"?'<form method=post>'+hidden(row.id,nonce)+'<button name=action value=inspect>Check Calendly and review checkout</button></form>':"";
    const action=row.status==="review"&&!row.released_at&&row.hold_until<=Date.now()&&bookingId(row.id)?
     '<form method=post><input type=hidden name=id value="'+escape(row.id)+'"><input type=hidden name=nonce value="'+nonce+'"><button>Check Calendly and release hold if unbooked</button></form>':"";
@@ -77,7 +101,13 @@ export async function onRequestGet({request,env}){
   }).join("");
   const totals=await config.db.prepare("SELECT decision,SUM(cents) AS total FROM client_booking_outcomes WHERE decision IN ('check','venmo') GROUP BY decision").all();
   const amount=method=>Number(totals.results.find(item=>item.decision===method)?.total||0);
-  const report="<h2>"+(config.live?"":"Sandbox · ")+"Manual receipts</h2><p>All time · Checks "+currency.format(amount("check")/100)+" · Venmo "+currency.format(amount("venmo")/100)+" · Total "+currency.format((amount("check")+amount("venmo"))/100)+"</p><p>Gross receipts entered here only. Excludes Stripe, refunds and proposed fees.</p>";
+  const cardsTotal=await config.db.prepare("SELECT coalesce(sum(CASE WHEN state='paid' THEN amount ELSE 0 END),0) AS gross, coalesce(sum(CASE WHEN state='paid' THEN refunded ELSE 0 END),0) AS refunds, count(CASE WHEN state!='paid' THEN 1 END) AS pending FROM client_booking_payments").first();
+  const money=cents=>currency.format(cents/100);
+  const gross=amount("check")+amount("venmo")+cardsTotal.gross;
+  const report="<h2>"+(config.live?"":"Sandbox · ")+"Payments</h2><p>All time · Checks "+money(amount("check"))+" · Venmo "+money(amount("venmo"))+" · Total "+money(amount("check")+amount("venmo"))+
+   " in manual receipts</p><p>Stripe gross "+money(cardsTotal.gross)+" · Stripe refunds "+money(cardsTotal.refunds)+
+   " · Combined gross "+money(gross)+" · After recorded Stripe refunds "+money(gross-cardsTotal.refunds)+"</p>"+
+   "<p>"+cardsTotal.pending+" card payments awaiting verification. Totals cover Desk records. Refresh Stripe status on the booking to update refunds. Proposed cancellation fees are unpaid.</p>";
   return reply(report+'<p><a href="https://calendly.com/app">Open Calendly</a></p>'+
    "<p>Verify current appointment status in Calendly before collecting payment. Booking status here records the site's original confirmation.</p>"+
    (cards||"<p>No confirmed or unresolved booking requests.</p>"),200,{"Set-Cookie":reviewCookie+"="+nonce+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900"});
@@ -97,8 +127,8 @@ export async function onRequestPost({request,env}){
    .find(value=>value.startsWith(reviewCookie+"="))?.slice(reviewCookie.length+1);
   const id=form.get("id");
   if(!nonce||nonce!==form.get("nonce")||!bookingId(id))return reply("<p>Review expired. Reopen Client Bookings.</p>",403);
-  if(["inspect","record"].includes(form.get("action"))){
-   const visit=await config.db.prepare("SELECT b.*,o.decision FROM client_booking_requests b LEFT JOIN client_booking_outcomes o ON o.booking_id=b.id WHERE b.id=?").bind(id).first();
+  if(["inspect","record","charge-card","refresh-card"].includes(form.get("action"))){
+   const visit=await config.db.prepare("SELECT b.*,o.decision,p.state AS payment_state,p.amount AS payment_amount,p.intent_id FROM client_booking_requests b LEFT JOIN client_booking_outcomes o ON o.booking_id=b.id LEFT JOIN client_booking_payments p ON p.booking_id=b.id WHERE b.id=?").bind(id).first();
    return await reviewVisit(config,visit,form,nonce);
   }
   if(form.has("action"))return reply("<p>Unrecognized action.</p>",400);

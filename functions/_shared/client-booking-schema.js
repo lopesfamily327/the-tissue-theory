@@ -1,3 +1,5 @@
+import {paymentSchema} from "./desk-stripe.js";
+
 // Apply automatically only inside the authenticated owner preview.
 export async function ensurePreviewBookingSchema(config){
  if(config.live)return;
@@ -36,5 +38,6 @@ export async function ensurePreviewBookingSchema(config){
  cents INTEGER NOT NULL CHECK(cents>=0),
  recorded_at INTEGER NOT NULL
 )`),
+  config.db.prepare(paymentSchema),
  ]);
 }

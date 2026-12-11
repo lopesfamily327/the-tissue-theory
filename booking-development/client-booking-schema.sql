@@ -43,3 +43,12 @@ CREATE TABLE IF NOT EXISTS client_booking_outcomes (
  cents INTEGER NOT NULL CHECK(cents>=0),
  recorded_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS client_booking_payments (
+ booking_id TEXT PRIMARY KEY REFERENCES client_booking_requests(id),
+ amount INTEGER NOT NULL CHECK(amount>0),
+ intent_id TEXT UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('submitting','review','paid')),
+ refunded INTEGER NOT NULL DEFAULT 0 CHECK(refunded BETWEEN 0 AND amount),
+ checked_at INTEGER NOT NULL
+);
