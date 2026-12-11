@@ -39,10 +39,10 @@ node --experimental-default-type=module --test booking-development/*.test.mjs bo
 | 60 and 105 minutes | Confirmed in the earlier owner rehearsal. The 60-minute rehearsal verified both confirmation inboxes and one $100 Stripe Sandbox checkout. |
 | 75 and 90 minutes | Confirmed through the current client route on December 11. Both saved a Stripe Sandbox card with $0 due. Calendly recorded the exact durations and intake answers, including Assisted Stretching on the 75-minute visit. |
 | Booking to Business Desk | Both current appointments appeared in the deployed Desk. The Desk verified the 90-minute booking with Calendly and prevented checkout before its end. Both hidden event types were turned off after the tests. |
-| Mobile | Client form passed at 320, 375 and 414 CSS pixels with mocked availability. Hosted Stripe and mobile return recovery still need verification. |
+| Mobile | Client form passed at 320, 375 and 414 CSS pixels with mocked availability. Owner completed the hosted Stripe Sandbox return, resume and card-save flow on a phone on December 11. The test stopped at the $0 card setup confirmation. |
 
 - [x] Owner confirmed receipt of both the client confirmation and the business notification for the current rehearsal.
-- [ ] Verify hosted Stripe card setup and return recovery on mobile.
+- [x] Verify hosted Stripe card setup and return recovery on mobile.
 - [ ] Complete one test checkout on the 90-minute booking after noon Eastern on December 16. Verify the report, duplicate prevention and refund refresh against Stripe Sandbox.
 - [ ] Verify production configuration and the rollback target on the approved release. Keep public booking closed until explicitly approved.
 
