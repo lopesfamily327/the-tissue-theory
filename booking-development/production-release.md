@@ -32,10 +32,11 @@ Use the same accepted Access audience on both protected routes, `/book-readiness
 ## Release sequence
 
 1. Record the approved commit and the existing coming-soon deployment as the rollback target. Verify the canonical hostname and the intended redirect behavior for alternate domains.
-2. Stage the release with booking closed. While signed out, verify the home page and closed booking route. Verify the owner routes are protected. Sign in as owner and open `/book-readiness` to check the production database, Stripe mode, calendar owner, durations, location and intake questions. A correctly configured inactive event can pass this preflight while booking is closed.
-3. After explicit launch approval, enable the four verified hidden Calendly event types. Check their availability and confirmation settings. Set `CLIENT_BOOKING_MODE=live` on the approved production Pages deployment.
-4. Verify that the canonical home page redirects to `/brochure/`, the brochure booking buttons open `/book`, and the owner routes still require authentication. Review the four services, prices, durations, enhancement choices, times and $0 booking copy. Run the signed-in readiness check again. Use the pause procedure if a required check fails.
-5. Use `/book-desk` after appointments to check attendance and payment authorization. Reconcile ambiguous outcomes in Stripe before accepting another payment. Cancellation reviews appear separately from receipts.
+2. While the four real events are off, use Calendly Scheduling and choose Make secret in each event menu. Verify both that the event remains off and that the menu now offers Make public. Review previously shared direct Calendly URLs before activation. Hidden events can still accept bookings from their direct links once enabled.
+3. Stage the release with booking closed. While signed out, verify the home page and closed booking route. Verify the owner routes are protected. Sign in as owner and open `/book-readiness` to check the production database, Stripe mode, calendar owner, durations, location and intake questions. A correctly configured inactive event can pass this preflight while booking is closed.
+4. After explicit launch approval, enable the four verified hidden Calendly event types. Check their availability and confirmation settings. Set `CLIENT_BOOKING_MODE=live` on the approved production Pages deployment.
+5. Verify that the canonical home page redirects to `/brochure/`, the brochure booking buttons open `/book`, and the owner routes still require authentication. Review the four services, prices, durations, enhancement choices, times and $0 booking copy. Run the signed-in readiness check again. Use the pause procedure if a required check fails.
+6. Use `/book-desk` after appointments to check attendance and payment authorization. Reconcile ambiguous outcomes in Stripe before accepting another payment. Cancellation reviews appear separately from receipts.
 
 ## Pause and rollback
 

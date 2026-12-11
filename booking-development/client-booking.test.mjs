@@ -329,3 +329,60 @@ test("only the configured live host redirects the home page to the brochure",asy
  const preview=new Request("https://booking-sandbox.the-tissue-theory.pages.dev/");
  assert.equal(await (await site({request:preview,env,next})).text(),"Coming soon");
 });
+
+test("production readiness distinguishes a staged calendar from an unsafe live configuration",async t=>{
+ const {onRequestGet}=await import("../functions/book-readiness.js");
+ const {readFileSync}=await import("node:fs");
+ const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
+ const jwk=await crypto.subtle.exportKey("jwk",pair.publicKey);
+ const issuer="https://fixture.cloudflareaccess.com",aud="a".repeat(64),ownerEmail="owner@example.com";
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
+ const unsigned=encode({alg:"RS256",kid:"fixture"})+"."+encode({
+  iss:issuer,aud:[aud],email:ownerEmail,type:"app",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+900,
+ });
+ const signature=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",pair.privateKey,new TextEncoder().encode(unsigned));
+ const token=unsigned+"."+Buffer.from(signature).toString("base64url");
+ const fixtures=JSON.parse(readFileSync(new URL("./calendly-questions.json",import.meta.url)));
+ const names=["client_booking_requests","client_booking_releases","client_booking_attempts","client_booking_outcomes",
+  "client_booking_payments","client_booking_card_dates"];
+ const eventIds=[env.CLIENT_BOOKING_EVENT_60,env.CLIENT_BOOKING_EVENT_75,env.CLIENT_BOOKING_EVENT_90,env.CLIENT_BOOKING_EVENT_105];
+ let active=false,missingQuestion=false,stripeUnavailable=false,visible=false;
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  assert.equal(options?.method??"GET","GET");
+  if(url===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...jwk,kid:"fixture",alg:"RS256"}]});
+  if(url.endsWith("/balance"))return stripeUnavailable?new Response(null,{status:503}):Response.json({livemode:true});
+  if(url.endsWith("/users/me"))return Response.json({resource:{uri:owner}});
+  const index=eventIds.indexOf(url.split("/").at(-1));
+  assert.ok(index>=0);
+  const fixture=fixtures[index];
+  return Response.json({resource:{...fixture,uri:url,profile:{owner},active,secret:!visible,
+   locations:[{kind:"physical",location:env.CLIENT_BOOKING_CALENDLY_LOCATION}],is_paid:false,
+   custom_questions:missingQuestion&&index===0?fixture.custom_questions.slice(1):fixture.custom_questions,
+  }});
+ });
+ const db={prepare(){return {all:async()=>({results:names.map(name=>({name}))})};}};
+ const check=mode=>onRequestGet({request:new Request(origin+"/book-readiness",{headers:{"Cf-Access-Jwt-Assertion":token}}),
+  env:{...env,CLIENT_BOOKING_MODE:mode,CLIENT_BOOKING_DB:db,ACCESS_TEAM_DOMAIN:issuer,ACCESS_AUD:aud,ACCESS_OWNER_EMAIL:ownerEmail}});
+ const staged=await check("closed");
+ assert.equal(staged.status,200);
+ assert.match(await staged.text(),/Live booking is off/);
+ const inactive=await check("live");
+ assert.equal(inactive.status,503);
+ assert.match(await inactive.text(),/Event is inactive/);
+ active=true;
+ assert.equal((await check("live")).status,200);
+ missingQuestion=true;
+ const missing=await check("closed");
+ assert.equal(missing.status,503);
+ assert.match(await missing.text(),/Booking questions are missing/);
+ missingQuestion=false;
+ visible=true;
+ const publicEvent=await check("closed");
+ assert.equal(publicEvent.status,503);
+ assert.match(await publicEvent.text(),/visible on the public Calendly profile/);
+ visible=false;
+ stripeUnavailable=true;
+ const unavailable=await check("closed");
+ assert.equal(unavailable.status,503);
+ assert.match(await unavailable.text(),/Stripe<\/strong>.*Could not verify/);
+});
