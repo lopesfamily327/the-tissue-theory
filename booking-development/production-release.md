@@ -16,8 +16,13 @@ The client route is `/book`. The private owner view is `/book-desk`. The coming-
 - Enable the real Calendly services only after approval and verify their availability, question configuration and confirmation notifications. Confirm that only the intended client workflow shares the event links.
 - Set `CLIENT_BOOKING_MODE=live` only on the approved production environment once the preflight passes. Verify the correct domain, confirm the existing brochure still loads, then publish the booking link.
 - Use /book-desk after the appointment to verify Calendly, confirm attendance and authorization, and collect the session price on the saved card or record an external receipt. The booking route saves the card with $0 due. Keep cancellation fee decisions separate and unpaid in the Desk. Apply the updated schema to create client_booking_payments before release.
-- Roll back by clearing `CLIENT_BOOKING_MODE` and removing the booking link. Preserve existing confirmed Calendly appointments and payment records and reconcile unresolved submissions with the providers.
+## Pause and rollback
 
-## Verification recorded
+1. Set the production Pages variable `CLIENT_BOOKING_MODE=paused`, then deploy that configuration. Keep the last known good commit recorded before release. If a code regression prevents the pause deployment, roll back to the verified coming-soon deployment.
+2. From a signed-out browser verify `/book` shows booking is closed. Remove the public booking link and pause the real Calendly event types if they can still accept direct bookings. Keep the existing appointments and provider records.
+3. Confirm the owner can still access `/book-desk` in paused mode and a signed-out visitor cannot. Use the Desk and provider dashboards to reconcile submitted requests, saved cards and prior payments. A Stripe return during pause cannot confirm an appointment. Contact affected clients only once the outcome is known.
+4. Verify the corrected deployment in the sandbox and repeat production preflight before reopening. Use `closed` if you also need to disable Desk access through the site.
 
-Local mocked verification covers the production-gated client card-setup flow, the explicit confirmation step, replay prevention, and signed-out owner-view rejection. The first sandbox release returned “Online booking is closed” before the authenticated preview fallback was added. This does not verify production Cloudflare, Calendly or Stripe configuration.
+## Release evidence
+
+See [launch-readiness.md](launch-readiness.md) for verified sandbox milestones and open items. Record the approved production commit, the canonical domain, the deployment verified for rollback, and the outcome of each post-release check. Keep keys and client records outside the repository.

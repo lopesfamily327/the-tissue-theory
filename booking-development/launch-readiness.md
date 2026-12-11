@@ -34,11 +34,17 @@ node --experimental-default-type=module --test booking-development/*.test.mjs bo
 
 ## Launch rehearsal status
 
-- The owner-only 60-minute workflow has been verified through Calendly, Stripe Sandbox card setup, separate notification delivery checks, and one simulated $100 checkout. The 105-minute workflow has been verified through a confirmed appointment with $0 due at booking.
-- Calendly returned HTTP 429 on the 75- and 90-minute appointment writes. Keep the original attempts locked. Reconcile within Calendly and use a fresh slot if further testing is required.
-- Same-browser recovery can reopen a recent sandbox setup for an hour. An incomplete setup shows that the appointment is unconfirmed. Completed setup still requires appointment confirmation; there is no automatic scheduling from the recovery page.
-- The private booking page passed a touch-enabled Chromium walkthrough at 320, 375, and 414 CSS pixels with mocked Calendly availability. The session, enhancement, time, intake and consent controls fit without horizontal scrolling. This run stopped before Stripe-hosted Checkout.
-- Confirm intake answer delivery in an actual Calendly rehearsal, and test hosted Stripe Checkout and recovery on mobile during the final consolidated pass. Owner-only middleware, fictional recipient addresses and test Stripe mode remain in force. Production publication requires explicit approval.
+| Milestone | Evidence |
+| --- | --- |
+| 60 and 105 minutes | Confirmed in the earlier owner rehearsal. The 60-minute rehearsal verified both confirmation inboxes and one $100 Stripe Sandbox checkout. |
+| 75 and 90 minutes | Confirmed through the current client route on December 11. Both saved a Stripe Sandbox card with $0 due. Calendly recorded the exact durations and intake answers, including Assisted Stretching on the 75-minute visit. |
+| Booking to Business Desk | Both current appointments appeared in the deployed Desk. The Desk verified the 90-minute booking with Calendly and prevented checkout before its end. Both hidden event types were turned off after the tests. |
+| Mobile | Client form passed at 320, 375 and 414 CSS pixels with mocked availability. Hosted Stripe and mobile return recovery still need verification. |
+
+- [ ] Confirm current rehearsal delivery in the client and business inboxes for either of the two December bookings. Both provider bookings already exist, so this needs no repeat appointment.
+- [ ] Verify hosted Stripe card setup and return recovery on mobile.
+- [ ] Complete one test checkout on the 90-minute booking after noon Eastern on December 16. Verify the report, duplicate prevention and refund refresh against Stripe Sandbox.
+- [ ] Verify production configuration and the rollback target on the approved release. Keep public booking closed until explicitly approved.
 
 ## Client Desk settlement checks
 

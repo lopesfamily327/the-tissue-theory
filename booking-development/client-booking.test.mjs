@@ -288,3 +288,14 @@ test("signed owner review checks for a reschedule between display and save",asyn
  assert.equal((await send("record")).status,409);
  assert.match(await (await get()).text(),/Venmo .100.00 · Total .100.00/);
 });
+
+test("pause closes public booking while preserving the protected owner desk",async()=>{
+ const paused={...env,CLIENT_BOOKING_MODE:"paused"};
+ const booking=new Request(origin+"/book");
+ const desk=new Request(origin+"/book-desk");
+ assert.equal((await onRequest({request:booking,env:paused})).status,404);
+ assert.equal(clientBookingConfig(desk,paused,{ownerDesk:true}).db,env.CLIENT_BOOKING_DB);
+ const {onRequestGet}=await import("../functions/book-desk.js");
+ assert.equal((await onRequestGet({request:desk,env:paused})).status,403);
+ assert.equal(clientBookingConfig(desk,{...paused,CLIENT_BOOKING_MODE:"closed"},{ownerDesk:true}),null);
+});

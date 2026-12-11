@@ -2,11 +2,11 @@ import {rehearsalCalendars} from "./internal-rehearsal-calendar.js";
 const domains=["thetissuetheory.com","tissuetheory.com","www.thetissuetheory.com","www.tissuetheory.com"];
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function clientBookingConfig(request,env){
+export function clientBookingConfig(request,env,{ownerDesk=false}={}){
  const url=new URL(request.url);
  const preview=url.hostname==="booking-sandbox.the-tissue-theory.pages.dev";
  const mode=env.CLIENT_BOOKING_MODE??(preview?"owner-preview":"closed");
- const live=mode==="live";
+ const live=mode==="live"||(ownerDesk&&mode==="paused");
  if(url.protocol!=="https:"||(!live&&mode!=="owner-preview"))return null;
  if(live){
   if(!domains.includes(url.hostname)||url.hostname!==env.CLIENT_BOOKING_HOST)return null;

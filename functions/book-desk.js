@@ -70,7 +70,7 @@ async function reviewVisit(config,row,form,nonce){
 }
 
 export async function onRequestGet({request,env}){
- const config=clientBookingConfig(request,env);
+ const config=clientBookingConfig(request,env,{ownerDesk:true});
  if(!config)return reply("<p>Booking management is closed.</p>",404);
  if(!(await verifyOwner(request,env)).ok)return reply("<p>Owner sign-in is required.</p>",403);
  try{
@@ -115,7 +115,7 @@ export async function onRequestGet({request,env}){
 }
 
 export async function onRequestPost({request,env}){
- const config=clientBookingConfig(request,env);
+ const config=clientBookingConfig(request,env,{ownerDesk:true});
  if(!config)return reply("<p>Booking management is closed.</p>",404);
  if(!(await verifyOwner(request,env)).ok)return reply("<p>Owner sign-in is required.</p>",403);
  const origin=new URL(request.url).origin;
