@@ -78,7 +78,12 @@ test("interrupted Stripe request reconciles to one charge and tracks a partial r
   created_at,hold_until,calendly_event,calendly_invitee,status,stripe_setup,stripe_customer)
   VALUES (?,'signature',?,?,'Test','Client',?,'2025550142','yes','test',0,1,?,?,'confirmed',?,?)`)
   .run(visit.id,row.start_time,row.end_time,row.email,event,person,visit.stripe_setup,visit.stripe_customer);
- const db={prepare(query){return {bind:(...args)=>({run:()=>({meta:sql.prepare(query).run(...args)})})};}};
+ const db={prepare(query){
+  const stmt=sql.prepare(query);
+  return {bind:(...args)=>({
+   run:()=>({meta:stmt.run(...args)}),all:()=>({results:stmt.all(...args)}),first:()=>stmt.get(...args),
+  })};
+ }};
  const settings={db,live:false,stripeKey:"sk_test_fixture"};
  const intent={id:"pi_test",livemode:false,customer:visit.stripe_customer,payment_method:"pm_test",currency:"usd",
   amount:10000,amount_received:10000,status:"succeeded",latest_charge:"ch_test",
@@ -102,7 +107,7 @@ test("interrupted Stripe request reconciles to one charge and tracks a partial r
   if(url.endsWith("/payment_intents/pi_test"))return Response.json(intent);
   assert.ok(url.endsWith("/charges/ch_test"));
   return Response.json({id:"ch_test",payment_intent:intent.id,livemode:false,customer:visit.stripe_customer,
-   paid:true,currency:"usd",amount_captured:10000,amount_refunded:refund});
+   paid:true,currency:"usd",amount_captured:10000,amount_refunded:refund,created:1578009600});
  });
  wrongMode=true;
  assert.equal(await collectCard(settings,visit,"10000"),"ineligible");
@@ -117,6 +122,22 @@ test("interrupted Stripe request reconciles to one charge and tracks a partial r
  assert.equal(await refreshCard(settings,{...visit,intent_id:"pi_test"}),true);
  const saved=sql.prepare("SELECT state,amount,refunded,intent_id FROM client_booking_payments").get();
  assert.deepEqual({...saved},{state:"paid",amount:10000,refunded:2500,intent_id:"pi_test"});
+ const {deskTotals}=await import("../functions/_shared/desk-period.js");
+ const chargeDate=1578009600000;
+ assert.deepEqual({...((await deskTotals(db,{start:chargeDate,end:chargeDate+1}))[1])},{gross:10000,refunds:2500,pending:0});
+ assert.equal((await deskTotals(db,{start:chargeDate-1,end:chargeDate}))[1].gross,0);
+
  assert.equal(await collectCard(settings,visit,"10000"),"ineligible");
  assert.equal(writes,1);
+});
+
+test("reporting periods use Eastern calendar boundaries across daylight saving",async()=>{
+ const {deskPeriod}=await import("../functions/_shared/desk-period.js");
+ const week=deskPeriod("week",new Date("2026-03-08T19:00:00Z"));
+ assert.equal(new Date(week.start).toISOString(),"2026-03-02T05:00:00.000Z");
+ assert.equal(new Date(week.end).toISOString(),"2026-03-09T04:00:00.000Z");
+ const month=deskPeriod("month",new Date("2027-01-01T03:00:00Z"));
+ assert.equal(new Date(month.start).toISOString(),"2026-12-01T05:00:00.000Z");
+ assert.equal(new Date(month.end).toISOString(),"2027-01-01T05:00:00.000Z");
+ assert.equal(deskPeriod("unknown").value,"all");
 });

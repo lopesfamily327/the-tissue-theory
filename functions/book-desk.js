@@ -1,3 +1,4 @@
+import {deskPeriod,deskTotals} from "./_shared/desk-period.js";
 import {collectCard,refreshCard} from "./_shared/desk-stripe.js";
 import {inspectVisit,resolution,recordSQL} from "./_shared/desk-review.js";
 import {ensurePreviewBookingSchema} from "./_shared/client-booking-schema.js";
@@ -99,16 +100,19 @@ export async function onRequestGet({request,env}){
     '<form method=post><input type=hidden name=id value="'+escape(row.id)+'"><input type=hidden name=nonce value="'+nonce+'"><button>Check Calendly and release hold if unbooked</button></form>':"";
    return "<article><h2>"+escape(row.released_at?"Hold released":states[row.status])+"</h2><p>"+when+" · "+firstLine+"</p><p>"+escape(row.first_name)+" "+escape(row.last_name)+" · "+escape(row.email)+"</p>"+intake+accountLink+action+"</article>";
   }).join("");
-  const totals=await config.db.prepare("SELECT decision,SUM(cents) AS total FROM client_booking_outcomes WHERE decision IN ('check','venmo') GROUP BY decision").all();
+  const period=deskPeriod(new URL(request.url).searchParams.get("period"));
+  const [totals,cardsTotal]=await deskTotals(config.db,period);
   const amount=method=>Number(totals.results.find(item=>item.decision===method)?.total||0);
-  const cardsTotal=await config.db.prepare("SELECT coalesce(sum(CASE WHEN state='paid' THEN amount ELSE 0 END),0) AS gross, coalesce(sum(CASE WHEN state='paid' THEN refunded ELSE 0 END),0) AS refunds, count(CASE WHEN state!='paid' THEN 1 END) AS pending FROM client_booking_payments").first();
+  const links=[["all","All time"],["week","This week"],["month","This month"]].map(([value,label])=>
+   value===period.value?"<strong>"+label+"</strong>":'<a href="/book-desk?period='+value+'">'+label+'</a>').join(" · ");
   const money=cents=>currency.format(cents/100);
   const gross=amount("check")+amount("venmo")+cardsTotal.gross;
-  const report="<h2>"+(config.live?"":"Sandbox · ")+"Payments</h2><p>All time · Checks "+money(amount("check"))+" · Venmo "+money(amount("venmo"))+" · Total "+money(amount("check")+amount("venmo"))+
+  const report="<h2>"+(config.live?"":"Sandbox · ")+"Payments</h2><p>"+links+"</p><p>Checks "+money(amount("check"))+" · Venmo "+money(amount("venmo"))+" · Total "+money(amount("check")+amount("venmo"))+
    " in manual receipts</p><p>Stripe gross "+money(cardsTotal.gross)+" · Stripe refunds "+money(cardsTotal.refunds)+
    " · Combined gross "+money(gross)+" · After recorded Stripe refunds "+money(gross-cardsTotal.refunds)+"</p>"+
-   "<p>"+cardsTotal.pending+" card payments awaiting verification. Totals cover Desk records. Refresh Stripe status on the booking to update refunds. Proposed cancellation fees are unpaid.</p>";
-  return reply(report+'<p><a href="https://calendly.com/app">Open Calendly</a></p>'+
+   "<p>"+cardsTotal.pending+" card payments awaiting verification across all dates. Totals cover Desk records. Refresh Stripe status on the booking to update refunds. Proposed cancellation fees are unpaid.</p>";
+  const details=period.value==="all"?"":"<p>Dates use Eastern time. Weeks start Monday. Card refunds are shown with the original payment. Refresh older card payments to include them in date-filtered totals.</p>";
+  return reply(report+details+'<p><a href="https://calendly.com/app">Open Calendly</a></p>'+
    "<p>Verify current appointment status in Calendly before collecting payment. Booking status here records the site's original confirmation.</p>"+
    (cards||"<p>No confirmed or unresolved booking requests.</p>"),200,{"Set-Cookie":reviewCookie+"="+nonce+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900"});
  }catch{return reply("<p>Client bookings could not be loaded.</p>",503);}

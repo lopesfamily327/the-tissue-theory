@@ -52,3 +52,8 @@ CREATE TABLE IF NOT EXISTS client_booking_payments (
  refunded INTEGER NOT NULL DEFAULT 0 CHECK(refunded BETWEEN 0 AND amount),
  checked_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS client_booking_card_dates (
+ booking_id TEXT PRIMARY KEY REFERENCES client_booking_payments(booking_id),
+ received_at INTEGER NOT NULL
+);

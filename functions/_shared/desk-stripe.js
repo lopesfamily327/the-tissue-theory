@@ -92,6 +92,10 @@ export async function refreshCard(config,row){
  if(charge.id!==intent.latest_charge||charge.payment_intent!==intent.id||charge.livemode!==config.live||
   charge.customer!==row.stripe_customer||charge.currency!=="usd"||charge.paid!==true||charge.amount_captured!==row.payment_amount||
   !Number.isSafeInteger(charge.amount_refunded)||charge.amount_refunded<0||charge.amount_refunded>row.payment_amount)return false;
+ if(Number.isSafeInteger(charge.created)&&charge.created>0&&charge.created*1000<=started){
+  await config.db.prepare("INSERT OR IGNORE INTO client_booking_card_dates (booking_id,received_at) VALUES (?,?)")
+   .bind(row.id,charge.created*1000).run();
+ }
  const saved=await config.db.prepare(`UPDATE client_booking_payments SET intent_id=?, state='paid', refunded=?, checked_at=?
   WHERE booking_id=? AND (intent_id IS NULL OR intent_id=?) AND checked_at<=?`)
   .bind(intent.id,charge.amount_refunded,started,row.id,intent.id,started).run();

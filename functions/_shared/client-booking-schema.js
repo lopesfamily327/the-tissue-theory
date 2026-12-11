@@ -39,5 +39,9 @@ export async function ensurePreviewBookingSchema(config){
  recorded_at INTEGER NOT NULL
 )`),
   config.db.prepare(paymentSchema),
+  config.db.prepare(`CREATE TABLE IF NOT EXISTS client_booking_card_dates (
+ booking_id TEXT PRIMARY KEY REFERENCES client_booking_payments(booking_id),
+ received_at INTEGER NOT NULL
+)`),
  ]);
 }
