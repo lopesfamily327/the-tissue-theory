@@ -1,0 +1,322 @@
+[
+  {
+    "duration": 60,
+    "custom_questions": [
+      {
+        "name": "First Name",
+        "type": "string",
+        "position": 0,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Last Name",
+        "type": "string",
+        "position": 1,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Phone number ",
+        "type": "phone_number",
+        "position": 2,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Email",
+        "type": "string",
+        "position": 3,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Is this your first visit? ",
+        "type": "single_select",
+        "position": 4,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "Yes",
+          "No"
+        ],
+        "include_other": false
+      },
+      {
+        "name": "What are your main goals for this session? (please omit sensitive medical details.)",
+        "type": "text",
+        "position": 5,
+        "enabled": true,
+        "required": false,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Please provide 24 hours' notice when canceling or rescheduling. Your first late cancellation or missed appointment is waived. Subsequent occurrences incur a charge of 50% of your scheduled session price.",
+        "type": "multi_select",
+        "position": 6,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "I have read and agree to the cancellation policy. "
+        ],
+        "include_other": false
+      }
+    ]
+  },
+  {
+    "duration": 75,
+    "custom_questions": [
+      {
+        "name": "First name",
+        "type": "string",
+        "position": 0,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Last Name",
+        "type": "string",
+        "position": 1,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Phone Number",
+        "type": "phone_number",
+        "position": 2,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Email",
+        "type": "string",
+        "position": 3,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Is this your first visit? ",
+        "type": "single_select",
+        "position": 4,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "Yes",
+          "No"
+        ],
+        "include_other": false
+      },
+      {
+        "name": "What are your main goals for this session? (please omit sensitive medical details.)",
+        "type": "text",
+        "position": 5,
+        "enabled": true,
+        "required": false,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Please provide 24 hours' notice when canceling or rescheduling. Your first late cancellation or missed appointment is waived. Subsequent occurrences incur a charge of 50% of your scheduled session price.",
+        "type": "multi_select",
+        "position": 6,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "I have read and agree to the cancellation policy. "
+        ],
+        "include_other": false
+      },
+      {
+        "name": "Which enhancement would you prefer? ",
+        "type": "single_select",
+        "position": 7,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "Restorative Foot Massage",
+          "Head and Scalp Massage",
+          "Restorative Facial Massage",
+          "Assisted Stretching"
+        ],
+        "include_other": false
+      }
+    ]
+  },
+  {
+    "duration": 90,
+    "custom_questions": [
+      {
+        "name": "First name",
+        "type": "string",
+        "position": 0,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Last name",
+        "type": "string",
+        "position": 1,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Phone number",
+        "type": "phone_number",
+        "position": 2,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Email",
+        "type": "string",
+        "position": 3,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Is this your first visit? ",
+        "type": "single_select",
+        "position": 4,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "Yes",
+          "No"
+        ],
+        "include_other": false
+      },
+      {
+        "name": "What are your main goals for this session? (please omit sensitive medical details.)",
+        "type": "text",
+        "position": 5,
+        "enabled": true,
+        "required": false,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Please provide 24 hours' notice when canceling or rescheduling. Your first late cancellation or missed appointment is waived. Subsequent occurrences incur a charge of 50% of your scheduled session price.",
+        "type": "multi_select",
+        "position": 6,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "I have read and agree to the cancellation policy. "
+        ],
+        "include_other": false
+      }
+    ]
+  },
+  {
+    "duration": 105,
+    "custom_questions": [
+      {
+        "name": "First Name",
+        "type": "string",
+        "position": 0,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Last Name",
+        "type": "string",
+        "position": 1,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Phone Number",
+        "type": "phone_number",
+        "position": 2,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Email",
+        "type": "string",
+        "position": 3,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Is this your first visit? ",
+        "type": "single_select",
+        "position": 4,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "Yes",
+          "No"
+        ],
+        "include_other": false
+      },
+      {
+        "name": "What are your main goals for this session? (please omit sensitive medical details.)",
+        "type": "text",
+        "position": 5,
+        "enabled": true,
+        "required": false,
+        "answer_choices": [],
+        "include_other": false
+      },
+      {
+        "name": "Please provide 24 hours' notice when canceling or rescheduling. Your first late cancellation or missed appointment is waived. Subsequent occurrences incur a charge of 50% of your scheduled session price.",
+        "type": "multi_select",
+        "position": 6,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "I have read and agree to the cancellation policy."
+        ],
+        "include_other": false
+      },
+      {
+        "name": "Which enhancement would you prefer? ",
+        "type": "single_select",
+        "position": 7,
+        "enabled": true,
+        "required": true,
+        "answer_choices": [
+          "Restorative Foot Massage",
+          "Head and Scalp Massage",
+          "Restorative Facial Massage",
+          "Assisted Stretching"
+        ],
+        "include_other": false
+      }
+    ]
+  }
+]

@@ -1,3 +1,4 @@
+import {questions} from "./_shared/client-intake.js";
 import {takeClientBookingAttempt} from "./_shared/client-booking-throttle.js";
 import {clientCalendarIssues} from "./_shared/client-calendar.js";
 import {calendlyRetryAt,currentCalendlyCooldown,rememberCalendlyCooldown} from "./_shared/calendly-cooldown.js";
@@ -75,31 +76,6 @@ async function calendarAndTimes(config,service){
  return {event,times:availableStarts(availability.collection,start,end).map(time=>new Date(time).toISOString())};
 }
 
-function questions(event,row){
- const answers=[];
- for(const question of event.custom_questions||[]){
-  if(!question.enabled)continue;
-  const label=question.name.trim().toLowerCase();
-  let value;
-  if(label==="first name")value=row.first_name;
-  else if(label==="last name")value=row.last_name;
-  else if(label==="email")value=row.email;
-  else if(label==="phone number")value=row.phone;
-  else if(label==="is this your first visit?")value=row.first_visit==="yes"?"Yes":"No";
-  else if(label.startsWith("what are your main goals"))value=row.goal;
-  else if(label.startsWith("please provide 24 hours"))value="I have read and agree to the cancellation policy.";
-  else if(label==="which enhancement would you prefer?")value=row.enhancement;
-  else if(!question.required)continue;
-  if(value&&question.answer_choices?.length)value=question.answer_choices.find(choice=>choice.trim()===value);
-  if(!value||!Number.isInteger(question.position)||question.position<0){
-   if(question.required)throw Error("Required Calendly question changed");
-   continue;
-  }
-  answers.push({question:question.name,answer:value,position:question.position});
- }
- return answers;
-}
-
 function details(form,config){
  const read=(key,length)=>{
   const value=form.get(key);
@@ -163,7 +139,7 @@ async function setup(request,config,id,form){
  if(!times.includes(body.slot))return page("This time is no longer available","<p>Please choose another appointment time.</p>",409);
  const now=Date.now(),end=new Date(Date.parse(body.slot)+services[body.service].minutes*60000).toISOString();
  const row={first_name:body.first,last_name:body.last,email:body.email,phone:body.phone,first_visit:body.visit,goal:body.goal,enhancement:body.enhancement};
- questions(event,row);
+ questions(event,row,config.live);
  const hold=await config.db.prepare(`INSERT OR IGNORE INTO client_booking_requests
   (id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,goal,enhancement,consent_version,created_at,hold_until)
   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
@@ -208,17 +184,20 @@ async function checkOrConfirm(config,id,confirm){
  const row=await config.db.prepare("SELECT b.*,r.verified_at AS released_at FROM client_booking_requests b LEFT JOIN client_booking_releases r ON r.booking_id=b.id WHERE b.id=?").bind(id).first();
  if(!row||!namedService(row.service_code))return page("Appointment not confirmed","<p>Start a new booking to select an appointment.</p>",404);
  if(row.released_at)return page("Appointment not confirmed","<p>This request was checked and the hold was released. Choose a new time to book an appointment.</p>",409);
- if(row.status==="confirmed")return page("Appointment confirmed","<p>"+escape(date(row.start_time))+". Your confirmation will come from Calendly.</p><p>Charged at booking: $0.</p>");
+ const service=services[row.service_code];
+ const summary="<p>"+escape(service.name)+" · "+service.minutes+" minutes · "+money(service.cents)+"</p>"+
+  (row.enhancement?"<p>"+escape(row.enhancement)+"</p>":"");
+ if(row.status==="confirmed")return page("Appointment confirmed",summary+"<p>"+escape(date(row.start_time))+". Your confirmation will come from Calendly.</p><p>Charged at booking: $0.</p>");
  if(row.status!=="pending")return page("Appointment needs review","<p>Please contact The Tissue Theory to check this appointment before making another booking. No payment was collected.</p>",409);
  if(Date.now()>=row.hold_until)return page("Appointment hold expired","<p>Choose a new time. An appointment was not confirmed.</p>",409);
  const intent=await verifiedSetup(config,row);
  if(!intent)return page("Appointment not confirmed","<p>Card setup has not been verified. An appointment was not booked.</p>",409);
- if(!confirm)return page("Card setup complete",'<p>'+escape(date(row.start_time))+' · Due now: $0.</p><form method=post><input type=hidden name=id value="'+id+'"><input type=hidden name=action value=confirm><button>Confirm appointment</button></form>');
+ if(!confirm)return page("Card setup complete",summary+'<p>'+escape(date(row.start_time))+' · Due now: $0.</p><form method=post><input type=hidden name=id value="'+id+'"><input type=hidden name=action value=confirm><button>Confirm appointment</button></form>');
  const retryAt=await currentCalendlyCooldown(config.db);
  if(retryAt)return pausePage(retryAt);
  const {event,times}=await calendarAndTimes(config,row.service_code);
  if(!times.includes(row.start_time))return page("This time is no longer available","<p>No appointment was made. Choose a new time.</p>",409);
- const answers=questions(event,row);
+ const answers=questions(event,row,config.live);
  const lock=await config.db.prepare("UPDATE client_booking_requests SET status='submitting',stripe_setup=? WHERE id=? AND status='pending' AND hold_until>?").bind(intent,id,Date.now()).run();
  if(lock.meta?.changes!==1)return redirect(statusUrl(id));
  try{

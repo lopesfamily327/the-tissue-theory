@@ -208,3 +208,35 @@ test("the live booking throttle caps attempts, drops expired buckets and stores 
   assert.equal(after[0].attempts,1);
  }finally{sqlite.close();}
 });
+
+test("sandbox sends fictional intake while live services require an exact enhancement field",async()=>{
+ const {questions}=await import("../functions/_shared/client-intake.js");
+ const generic={name:"Please share anything that will help prepare for our meeting.",position:0,enabled:true};
+ const row={first_visit:"no",goal:"Recovery",enhancement:"Assisted Stretching",email:"fake@example.com"};
+ const event={custom_questions:[generic]};
+ assert.equal(questions(event,row,false)[0].answer,"Fictional sandbox rehearsal. First visit: No. Goal: Recovery. Enhancement: Assisted Stretching. Cancellation policy accepted.");
+ assert.throws(()=>questions(event,row,true),/enhancement/);
+ assert.deepEqual(questions(event,{...row,enhancement:null},true),[]);
+ const plus={...generic,name:"Which enhancement would you prefer? ",answer_choices:[" Assisted Stretching "]};
+ assert.equal(questions({custom_questions:[plus]},row,true)[0].answer," Assisted Stretching ");
+ assert.throws(()=>questions({custom_questions:[plus,plus]},row,true),/Duplicate/);
+ assert.throws(()=>questions({custom_questions:[{...plus,answer_choices:["Other"]}]},row,true),/enhancement/);
+});
+
+test("all four inactive Calendly service definitions accept every applicable intake choice",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const {questions}=await import("../functions/_shared/client-intake.js");
+ const {enhancements}=await import("../functions/_shared/rehearsal-intake.js");
+ const fixtures=JSON.parse(readFileSync(new URL("./calendly-questions.json",import.meta.url)));
+ assert.deepEqual(fixtures.map(f=>f.duration),[60,75,90,105]);
+ for(const event of fixtures){
+  for(const enhancement of [75,105].includes(event.duration)?enhancements:[null]){
+   const row={first_name:"Test",last_name:"Client",phone:"202-555-0142",email:"fake@example.com",first_visit:"yes",goal:"Mobility",enhancement};
+   const answers=questions(event,row,true);
+   assert.deepEqual(answers.map(a=>a.position),event.custom_questions.map(q=>q.position));
+   assert.deepEqual(answers.map(a=>a.answer.trim()),["Test","Client",row.phone,row.email,"Yes","Mobility",
+    "I have read and agree to the cancellation policy.",...(enhancement?[enhancement]:[])]);
+   assert.equal(questions(event,{...row,goal:null},true).length,answers.length-1);
+  }
+ }
+});

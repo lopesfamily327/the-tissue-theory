@@ -27,7 +27,7 @@ export async function onRequestGet({request,env}){
   await ensurePreviewBookingSchema(config);
   const nonce=crypto.randomUUID();
   const result=await config.db.prepare(
-   "SELECT b.id,b.service_code,b.start_time,b.first_name,b.last_name,b.email,b.stripe_customer,b.status,b.hold_until,r.verified_at AS released_at "+
+   "SELECT b.id,b.service_code,b.start_time,b.first_name,b.last_name,b.email,b.first_visit,b.goal,b.enhancement,b.stripe_customer,b.status,b.hold_until,r.verified_at AS released_at "+
    "FROM client_booking_requests b LEFT JOIN client_booking_releases r ON r.booking_id=b.id "+
    "WHERE b.status IN ('confirmed','review','submitting') ORDER BY b.start_time DESC LIMIT 75"
   ).all();
@@ -36,11 +36,15 @@ export async function onRequestGet({request,env}){
    const service=Object.hasOwn(services,row.service_code)?services[row.service_code]:null;
    const firstLine=service?escape(service.name)+" · "+currency.format(service.cents/100):"Service requires review";
    const when=Number.isFinite(Date.parse(row.start_time))?escape(dates.format(new Date(row.start_time)))+" ET":"Appointment time unavailable";
+   const intake=row.status==="confirmed"?"<p>"+[
+    row.first_visit==="yes"?"First visit":"Returning client",row.goal&&"Goal: "+row.goal,
+    row.enhancement&&"Enhancement: "+row.enhancement
+   ].filter(Boolean).map(escape).join(" · ")+"</p>":"";
    const accountLink=row.status==="confirmed"&&/^cus_[A-Za-z0-9]+$/.test(row.stripe_customer||"")?
     '<p><a href="https://dashboard.stripe.com/'+(config.live?"":"test/")+"customers/"+escape(row.stripe_customer)+'">Open saved customer in Stripe</a></p>':"";
    const action=row.status==="review"&&!row.released_at&&row.hold_until<=Date.now()&&bookingId(row.id)?
     '<form method=post><input type=hidden name=id value="'+escape(row.id)+'"><input type=hidden name=nonce value="'+nonce+'"><button>Check Calendly and release hold if unbooked</button></form>':"";
-   return "<article><h2>"+escape(row.released_at?"Hold released":states[row.status])+"</h2><p>"+when+" · "+firstLine+"</p><p>"+escape(row.first_name)+" "+escape(row.last_name)+" · "+escape(row.email)+"</p>"+accountLink+action+"</article>";
+   return "<article><h2>"+escape(row.released_at?"Hold released":states[row.status])+"</h2><p>"+when+" · "+firstLine+"</p><p>"+escape(row.first_name)+" "+escape(row.last_name)+" · "+escape(row.email)+"</p>"+intake+accountLink+action+"</article>";
   }).join("");
   return reply('<p><a href="https://calendly.com/app">Open Calendly</a></p>'+
    "<p>Verify current appointment status in Calendly before collecting payment. Booking status here records the site's original confirmation.</p>"+
