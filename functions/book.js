@@ -26,7 +26,7 @@ const page=(title,body,status=200,extra={})=>new Response(
  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
  '<title>'+escape(title)+' | The Tissue Theory</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f2e8;color:#513d30;font:17px/1.55 Georgia,serif}main{max-width:680px;margin:auto;padding:24px}header{text-align:center;border-bottom:1px solid #c8b79c;padding-bottom:18px}header img{width:74px}h1,h2{font-weight:400}fieldset,section{border:1px solid #c8b79c;background:#fffdf7;padding:18px;margin:16px 0}label{display:block;margin:10px 0}input:not([type=radio],[type=checkbox]),select{display:block;width:100%;font:inherit;padding:9px}button{min-height:44px;background:#954b38;color:white;border:0;padding:10px 16px;font:inherit;cursor:pointer}a{color:#874934}</style>'+
  '<main><header><img src="/assets/logo.webp" alt=""><div>The Tissue Theory · Stafford, Virginia</div></header><h1>'+escape(title)+'</h1>'+body+
- '<p><a href="/book">Booking home</a></p></main></html>',{status,headers:{...headers,...extra}});
+ '<p><a href="/book?new=1">Choose a session</a></p></main></html>',{status,headers:{...headers,...extra}});
 const unavailable=()=>page("Booking is unavailable","<p>Please contact The Tissue Theory for assistance.</p>",503);
 const pausePage=retryAt=>page("Booking is temporarily paused",
  "<p>Online booking is temporarily unavailable. "+(retryAt?"Please try again after "+escape(date(retryAt))+".":"Please try again later.")+"</p>",503);
@@ -171,13 +171,18 @@ async function setup(request,config,id,form){
 async function verifiedSetup(config,row){
  if(!/^cs_(live|test)_[A-Za-z0-9]+$/.test(row.stripe_session||""))return null;
  const session=await stripe(config,"checkout/sessions/"+row.stripe_session);
- if(session.id!==row.stripe_session||session.mode!=="setup"||session.status!=="complete"||session.client_reference_id!==row.id
-  ||session.customer!==row.stripe_customer||!/^seti_[A-Za-z0-9]+$/.test(session.setup_intent||""))return null;
+ if(session.id!==row.stripe_session||session.mode!=="setup"||session.client_reference_id!==row.id
+  ||session.customer!==row.stripe_customer)return null;
+ if(session.status==="open"&&session.expires_at*1000>Date.now()){
+  const target=URL.canParse(session.url)?new URL(session.url):null;
+  if(target?.origin==="https://checkout.stripe.com"&&!target.username&&!target.password)return {resume:target.href};
+ }
+ if(session.status!=="complete"||!/^seti_[A-Za-z0-9]+$/.test(session.setup_intent||""))return null;
  const intent=await stripe(config,"setup_intents/"+session.setup_intent);
  if(intent.id!==session.setup_intent||intent.status!=="succeeded"||intent.customer!==row.stripe_customer
   ||intent.metadata?.booking_id!==row.id||!/^pm_[A-Za-z0-9]+$/.test(intent.payment_method||""))return null;
  const method=await stripe(config,"payment_methods/"+intent.payment_method);
- return method.id===intent.payment_method&&method.customer===row.stripe_customer&&method.type==="card"?intent.id:null;
+ return method.id===intent.payment_method&&method.customer===row.stripe_customer&&method.type==="card"?{intent:intent.id}:null;
 }
 
 async function checkOrConfirm(config,id,confirm){
@@ -190,7 +195,10 @@ async function checkOrConfirm(config,id,confirm){
  if(row.status==="confirmed")return page("Appointment confirmed",summary+"<p>"+escape(date(row.start_time))+". Your confirmation will come from Calendly.</p><p>Charged at booking: $0.</p>");
  if(row.status!=="pending")return page("Appointment needs review","<p>Please contact The Tissue Theory to check this appointment before making another booking. No payment was collected.</p>",409);
  if(Date.now()>=row.hold_until)return page("Appointment hold expired","<p>Choose a new time. An appointment was not confirmed.</p>",409);
- const intent=await verifiedSetup(config,row);
+ const setupStatus=await verifiedSetup(config,row);
+ if(setupStatus?.resume&&!confirm)return page("Finish card setup",summary+
+  '<p>Your appointment is still on hold. Return to Stripe to finish saving your card.</p><p><a href="'+escape(setupStatus.resume)+'">Resume secure card setup</a></p>');
+ const intent=setupStatus?.intent;
  if(!intent)return page("Appointment not confirmed","<p>Card setup has not been verified. An appointment was not booked.</p>",409);
  if(!confirm)return page("Card setup complete",summary+'<p>'+escape(date(row.start_time))+' · Due now: $0.</p><form method=post><input type=hidden name=id value="'+id+'"><input type=hidden name=action value=confirm><button>Confirm appointment</button></form>');
  const retryAt=await currentCalendlyCooldown(config.db);

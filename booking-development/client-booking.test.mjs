@@ -32,7 +32,7 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
  const slot=new Date(Date.now()+3*86400000).toISOString();
  const eventUri="https://api.calendly.com/event_types/"+calendar;
  const scheduled="https://api.calendly.com/scheduled_events/rehearsal";
- let row=null,creates=0;
+ let row=null,creates=0,checkoutState="open",checkoutUrl="https://checkout.stripe.com/c/pay/fixture";
  t.mock.method(globalThis,"fetch",async (url,options)=>{
   if(url.endsWith("/users/me"))return Response.json({resource:{uri:owner}});
   if(url===eventUri)return Response.json({resource:{uri:eventUri,profile:{owner},active:true,secret:true,
@@ -46,7 +46,7 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
    assert.equal(options.body.has("amount"),false);
    return Response.json({livemode:true,id:"cs_live_fixture",url:"https://checkout.stripe.com/c/pay/fixture"});
   }
-  if(url.endsWith("/checkout/sessions/cs_live_fixture"))return Response.json({livemode:true,id:"cs_live_fixture",mode:"setup",status:"complete",client_reference_id:row.id,customer:"cus_fixture",setup_intent:"seti_fixture"});
+  if(url.endsWith("/checkout/sessions/cs_live_fixture"))return Response.json({livemode:true,id:"cs_live_fixture",mode:"setup",status:checkoutState,url:checkoutUrl,expires_at:Math.floor(Date.now()/1000)+600,client_reference_id:row.id,customer:"cus_fixture",setup_intent:"seti_fixture"});
   if(url.endsWith("/setup_intents/seti_fixture"))return Response.json({livemode:true,id:"seti_fixture",status:"succeeded",customer:"cus_fixture",metadata:{booking_id:row.id},payment_method:"pm_fixture"});
   if(url.endsWith("/payment_methods/pm_fixture"))return Response.json({livemode:true,id:"pm_fixture",type:"card",customer:"cus_fixture"});
   assert.equal(url,"https://api.calendly.com/invitees");
@@ -79,6 +79,16 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
  const post=values=>new Request(origin+"/book",{method:"POST",headers:{Origin:origin,Cookie:cookie,"CF-Connecting-IP":"192.0.2.1"},body:new URLSearchParams({id,...values})});
  const setup=await onRequest({env:context,request:post({first:"Test",last:"Fixture",email:"fake@example.com",phone:"202-555-0142",visit:"yes",slot,service:"signature",consent:"yes",policy:"yes"})});
  assert.equal(setup.headers.get("Location"),"https://checkout.stripe.com/c/pay/fixture");
+ const reopen=()=>onRequest({env:context,request:new Request(origin+"/book?booking="+id,{headers:{Cookie:cookie}})});
+ assert.match(await (await reopen()).text(),/Resume secure card setup/);
+ assert.equal((await onRequest({env:context,request:post({action:"confirm"})})).status,409);
+ const wrongBrowser=await onRequest({env:context,request:new Request(origin+"/book?booking="+id)});
+ assert.equal(wrongBrowser.status,404);
+ checkoutUrl="https://checkout.stripe.com.example.com/c/pay/fixture";
+ assert.doesNotMatch(await (await reopen()).text(),/Resume secure card setup/);
+ checkoutState="expired";
+ assert.match(await (await reopen()).text(),/href="\/book\?new=1">Choose a session/);
+ checkoutState="complete";
  const resume=await onRequest({env:context,request:new Request(origin+"/book?booking="+id,{headers:{Cookie:cookie}})});
  assert.match(await resume.text(),/Card setup complete/);
  assert.equal(creates,0);
