@@ -26,9 +26,9 @@ export async function onRequestGet({request,env}){
  };
  const cases=[
   ["Database",async()=>{
-   const result=await config.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('client_booking_requests','client_booking_releases','client_booking_attempts')").all();
+   const result=await config.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('client_booking_requests','client_booking_releases','client_booking_attempts','client_booking_outcomes')").all();
    const tables=new Set((result.results||[]).map(table=>table.name));
-   return tables.has("client_booking_requests")&&tables.has("client_booking_releases")&&(!config.live||tables.has("client_booking_attempts"))?"Booking schema found":"Apply the booking schema";
+   return tables.has("client_booking_requests")&&tables.has("client_booking_releases")&&tables.has("client_booking_outcomes")&&(!config.live||tables.has("client_booking_attempts"))?"Booking schema found":"Apply the booking schema";
   }],
   ["Stripe",async()=>{
    const balance=await provider("https://api.stripe.com/v1/balance",config.stripeKey);

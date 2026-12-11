@@ -240,3 +240,51 @@ test("all four inactive Calendly service definitions accept every applicable int
   }
  }
 });
+
+test("signed owner review checks for a reschedule between display and save",async t=>{
+ const {onRequestPost,onRequestGet}=await import("../functions/book-desk.js");
+ const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
+ const jwk=await crypto.subtle.exportKey("jwk",pair.publicKey);
+ const issuer="https://fixture.cloudflareaccess.com",aud="a".repeat(64),ownerEmail="owner@example.com";
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
+ const unsigned=encode({alg:"RS256",kid:"fixture"})+"."+encode({
+  iss:issuer,aud:[aud],email:ownerEmail,type:"app",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+900,
+ });
+ const signature=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",pair.privateKey,new TextEncoder().encode(unsigned));
+ const token=unsigned+"."+Buffer.from(signature).toString("base64url");
+ const id="11223344-5566-4788-8899-001122334455";
+ const {DatabaseSync}=await import("node:sqlite");
+ const {readFileSync}=await import("node:fs");
+ const sql=new DatabaseSync(":memory:");
+ t.after(()=>sql.close());
+ sql.exec(readFileSync(new URL("./client-booking-schema.sql",import.meta.url),"utf8"));
+ const event="https://api.calendly.com/scheduled_events/fixture",person=event+"/invitees/fixture";
+ const start="2020-01-07T15:00:00Z",end="2020-01-07T16:00:00Z";
+ sql.prepare("INSERT INTO client_booking_requests(id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,consent_version,created_at,hold_until,calendly_event,calendly_invitee,status) VALUES (?,'signature',?,?,'Test','Client','fake@example.com','2025550142','yes','test',0,1,?,?,'confirmed')").run(id,start,end,event,person);
+ const db={prepare(query){
+  const statement=sql.prepare(query);
+  return {all:()=>({results:statement.all()}),bind:(...args)=>({first:()=>statement.get(...args),run:()=>({meta:statement.run(...args)})})};
+ }};
+ const settings={...env,CLIENT_BOOKING_DB:db,ACCESS_TEAM_DOMAIN:issuer,ACCESS_AUD:aud,ACCESS_OWNER_EMAIL:ownerEmail};
+ let moved=false;
+ t.mock.method(globalThis,"fetch",async url=>{
+  if(url===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...jwk,kid:"fixture",alg:"RS256"}]});
+  if(url===event)return Response.json({resource:{uri:event,event_memberships:[{user:owner}],event_type:"https://api.calendly.com/event_types/"+calendar,start_time:start,end_time:end,status:"active"}});
+  assert.equal(url,person);
+  return Response.json({resource:{uri:person,event,email:"fake@example.com",status:"active",no_show:null,rescheduled:moved}});
+ });
+ const headers={Origin:origin,"Cf-Access-Jwt-Assertion":token};
+ const get=()=>onRequestGet({env:settings,request:new Request(origin+"/book-desk",{headers})});
+ const list=await get();
+ assert.equal(list.status,200);
+ const cookie=list.headers.get("Set-Cookie").split(";")[0];
+ const send=action=>onRequestPost({env:settings,request:new Request(origin+"/book-desk",{method:"POST",headers:{...headers,Cookie:cookie},
+  body:new URLSearchParams({id,action,nonce:cookie.split("=")[1],choice:"venmo",verified:"yes",state:"ended"})})});
+ assert.match(await (await send("inspect")).text(),/Venmo received/);
+ moved=true;
+ assert.equal((await send("record")).status,409);
+ moved=false;
+ assert.equal((await send("record")).status,303);
+ assert.equal((await send("record")).status,409);
+ assert.match(await (await get()).text(),/Venmo .100.00 · Total .100.00/);
+});

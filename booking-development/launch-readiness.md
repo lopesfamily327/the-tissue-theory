@@ -39,3 +39,11 @@ node --experimental-default-type=module --test booking-development/*.test.mjs bo
 - Same-browser recovery can reopen a recent sandbox setup for an hour. An incomplete setup shows that the appointment is unconfirmed. Completed setup still requires appointment confirmation; there is no automatic scheduling from the recovery page.
 - The private booking page passed a touch-enabled Chromium walkthrough at 320, 375, and 414 CSS pixels with mocked Calendly availability. The session, enhancement, time, intake and consent controls fit without horizontal scrolling. This run stopped before Stripe-hosted Checkout.
 - Confirm intake answer delivery in an actual Calendly rehearsal, and test hosted Stripe Checkout and recovery on mobile during the final consolidated pass. Owner-only middleware, fictional recipient addresses and test Stripe mode remain in force. Production publication requires explicit approval.
+
+## Client Desk settlement checks
+
+Apply the updated client-booking-schema.sql to the isolated target database before enabling this build. Owner preview creates the new outcomes table automatically. Verify /book-readiness first.
+
+In /book-desk, inspect a confirmed booking. The server checks Calendly again at save time. A reschedule, ambiguous response or missing host match requires manual follow-up. A completed time slot alone does not prove attendance. Confirm attendance and money received separately before entering a full-price check or Venmo receipt. A saved entry is final in this interface. Check prior Stripe transactions and any external records to avoid duplicate collection.
+
+For a verified late cancellation or recorded no-show, check history manually before choosing first waiver or repeat review. Review amounts are unpaid estimates. No money moves. Manual totals include only entered gross check and Venmo receipts. Reconcile Stripe, refunds, disputes, partial payments and corrections separately before relying on these figures. Rehearse with fictional records. Verify a changed appointment blocks a stale submission and that replay does not increase the total.

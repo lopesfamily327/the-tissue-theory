@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {inspectVisit,resolution,recordSQL} from "../functions/_shared/desk-review.js";
+
+const event="https://api.calendly.com/scheduled_events/fixture";
+const person=event+"/invitees/fictional";
+const row={calendly_event:event,calendly_invitee:person,status:"confirmed",service_code:"signature",email:"client@example.com",start_time:"2030-01-02T15:00:00Z",end_time:"2030-01-02T16:00:00Z"};
+const config={owner:"owner",calendarToken:"fixture",ids:{signature:"test"}};
+test("owner review verifies both Calendly records and refuses ambiguous checkout",async t=>{
+ const meeting={uri:event,event_memberships:[{user:"owner"}],event_type:"https://api.calendly.com/event_types/test",status:"active",start_time:row.start_time,end_time:row.end_time};
+ const invitee={uri:person,event,email:row.email,status:"active",no_show:null};
+ const get=t.mock.method(globalThis,"fetch",async (url,options)=>{
+  assert.equal(options.redirect,"manual");
+  assert.equal(options.method,undefined);
+  assert.ok([event,person].includes(url));
+  return Response.json({resource:url===event?meeting:invitee});
+ });
+ const inspect=()=>inspectVisit(config,row,Date.parse(row.end_time));
+ assert.equal(await inspectVisit(config,row,0),"upcoming");
+ assert.equal(await inspect(),"ended");
+ invitee.no_show={uri:"test"};
+ assert.equal(await inspect(),"no_show");
+ invitee.no_show=null;
+ meeting.status=invitee.status="canceled";
+ invitee.cancellation={canceler_type:"invitee",created_at:"2030-01-01T15:00:00Z"};
+ assert.equal(await inspect(),"timely_cancel");
+ invitee.cancellation.created_at="2030-01-01T15:00:01Z";
+ assert.equal(await inspect(),"late_cancel");
+ invitee.cancellation.canceler_type="host";
+ assert.equal(await inspect(),"manual");
+ invitee.rescheduled=true;
+ assert.equal(await inspect(),"rescheduled");
+ invitee.email="other@example.com";
+ await assert.rejects(inspect,/mismatch/);
+ const count=get.mock.callCount();
+ await assert.rejects(inspectVisit(config,{...row,calendly_invitee:person+"/../../wrong"}));
+ assert.equal(get.mock.callCount(),count);
+ get.mock.mockImplementation(async()=>new Response(null,{status:429}));
+ await assert.rejects(inspect,/unavailable/);
+});
+
+test("fees require history and cannot be saved as receipts",()=>{
+ assert.equal(resolution(row,"upcoming","check"),null);
+ assert.equal(resolution(row,"rescheduled","venmo"),null);
+ assert.equal(resolution(row,"no_show","check"),null);
+ assert.equal(resolution(row,"late_cancel","unknown"),null);
+ assert.deepEqual(resolution(row,"no_show","first"),{decision:"waive",cents:0});
+ assert.deepEqual(resolution(row,"late_cancel","repeat"),{decision:"review_fee",cents:5000});
+ assert.deepEqual(resolution(row,"ended","venmo"),{decision:"venmo",cents:10000});
+});
+
+test("SQLite allows only one outcome per confirmed appointment and excludes fees from gross",()=>{
+ const db=new DatabaseSync(":memory:");
+ db.exec(readFileSync(new URL("./client-booking-schema.sql",import.meta.url),"utf8"));
+ const insert=db.prepare("INSERT INTO client_booking_requests(id,service_code,start_time,end_time,first_name,last_name,email,phone,first_visit,consent_version,created_at,hold_until,calendly_event,calendly_invitee,status) VALUES (?,'signature',?,?,'Test','Client',?,'2025550142','yes','test',0,1,?,?,?)");
+ const save=db.prepare(recordSQL);
+ for(const id of ["a","b","c"]){
+  insert.run(id,row.start_time,row.end_time,row.email,event+id,person+id,id==="c"?"pending":"confirmed");
+  const record=(state,decision,cents)=>save.run(state,decision,cents,1,id,event+id,person+id,"signature").changes;
+  if(id==="a")assert.equal(record("ended","check",10000),1);
+  if(id==="b")assert.equal(record("late_cancel","review_fee",5000),1);
+  assert.equal(record("ended","venmo",10000),0);
+ }
+ assert.equal(db.prepare("SELECT SUM(cents) AS total FROM client_booking_outcomes WHERE decision IN ('check','venmo')").get().total,10000);
+ db.close();
+});
