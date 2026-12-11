@@ -79,6 +79,11 @@ test("client flow shows slots, verifies saved card, and creates one appointment 
  const post=values=>new Request(origin+"/book",{method:"POST",headers:{Origin:origin,Cookie:cookie,"CF-Connecting-IP":"192.0.2.1"},body:new URLSearchParams({id,...values})});
  const setup=await onRequest({env:context,request:post({first:"Test",last:"Fixture",email:"fake@example.com",phone:"202-555-0142",visit:"yes",slot,service:"signature",consent:"yes",policy:"yes"})});
  assert.equal(setup.headers.get("Location"),"https://checkout.stripe.com/c/pay/fixture");
+ const reselect=await onRequest({env:context,request:new Request(origin+"/book?service=extended&new=1",{headers:{Cookie:cookie}})});
+ assert.equal(reselect.headers.get("Location"),"/book?booking="+id);
+ assert.equal(reselect.headers.get("Set-Cookie"),null);
+ const duplicateSetup=await onRequest({env:context,request:post({first:"Test",last:"Fixture",email:"fake@example.com",phone:"202-555-0142",visit:"yes",slot,service:"signature",consent:"yes",policy:"yes"})});
+ assert.equal(duplicateSetup.headers.get("Location"),"/book?booking="+id);
  const reopen=()=>onRequest({env:context,request:new Request(origin+"/book?booking="+id,{headers:{Cookie:cookie}})});
  assert.match(await (await reopen()).text(),/Resume secure card setup/);
  assert.equal((await onRequest({env:context,request:post({action:"confirm"})})).status,409);

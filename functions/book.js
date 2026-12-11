@@ -149,7 +149,11 @@ async function setup(request,config,id,form){
   ) AND NOT EXISTS (
    SELECT 1 FROM client_booking_requests WHERE email=? COLLATE NOCASE AND status='pending' AND hold_until>?
   )`).bind(id,body.service,body.slot,end,body.first,body.last,body.email,body.phone,body.visit,body.goal,body.enhancement,consentVersion,now,now+50*60000,end,body.slot,now,body.email,now).run();
- if(hold.meta?.changes!==1)return page("A booking hold already exists","<p>Check your existing request. If this time was taken by another client, choose a different time.</p><a href=\""+statusUrl(id)+"\">Check booking status</a>",409);
+ if(hold.meta?.changes!==1){
+  const existing=await config.db.prepare("SELECT id FROM client_booking_requests WHERE id=?").bind(id).first();
+  if(existing?.id===id)return redirect(statusUrl(id));
+  return page("A booking hold already exists","<p>This time or email has a booking in progress. If you already started card setup, use the original browser tab. Otherwise, try again after the hold expires or choose another available time.</p>",409);
+ }
  const customer=await stripe(config,"customers",{email:body.email,name:body.first+" "+body.last},"tt-client-customer-"+id);
  if(!/^cus_[A-Za-z0-9]+$/.test(customer.id||""))throw Error("Invalid customer reference");
  const origin=new URL(request.url).origin;
@@ -234,12 +238,16 @@ export async function onRequest({request,env}){
   if(request.method==="GET"){
    const id=url.searchParams.get("booking"),service=url.searchParams.get("service");
    if(id)return validId(id)&&cookie(request)===id?await checkOrConfirm(config,id,false):page("Booking details unavailable","<p>Use the same browser to check your booking.</p>",404);
-   if(service)return namedService(service)?await renderTimes(config,service):page("Choose a session","<p>That session is unavailable.</p>",400);
    const idFromCookie=cookie(request);
-   if(!url.searchParams.has("new")&&validId(idFromCookie)){
-    const existing=await config.db.prepare("SELECT id FROM client_booking_requests WHERE id=?").bind(idFromCookie).first();
-    if(existing)return redirect(statusUrl(idFromCookie));
+   if(validId(idFromCookie)){
+    const existing=await config.db.prepare("SELECT id,status,hold_until FROM client_booking_requests WHERE id=?").bind(idFromCookie).first();
+    if(existing?.id===idFromCookie){
+     const activeHold=existing.status==="pending"&&existing.hold_until>Date.now();
+     const returning=!service&&!url.searchParams.has("new");
+     if(activeHold||returning)return redirect(statusUrl(idFromCookie));
+    }
    }
+   if(service)return namedService(service)?await renderTimes(config,service):page("Choose a session","<p>That session is unavailable.</p>",400);
    return chooseService();
   }
   if(request.method!=="POST")return page("Method unavailable","",405);
