@@ -45,3 +45,9 @@
  .philosophy-plate{width:min(100%,210px);justify-self:center}
  .philosophy-copy{padding-left:18px}
 }
+
+/* Subtle sage grounds the approach and available enhancements. */
+:root{--sage-panel:#e7eadf;--sage-outline:#bbc2ae}
+#services.band,.enhancements{background:var(--sage-panel)}
+.enhancements{border-color:var(--sage-outline)}
+.enhancement-grid span{border-bottom-color:var(--sage-outline)}
