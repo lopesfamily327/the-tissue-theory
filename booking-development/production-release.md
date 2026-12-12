@@ -54,3 +54,16 @@ See [launch-readiness.md](launch-readiness.md) for verified sandbox milestones a
 Keep `CLIENT_BOOKING_MODE=closed`. Set `SITE_BROCHURE_MODE=public` on the approved canonical Pages deployment to open the brochure. Appointment links go to `/booking-updates` and the client booking route remains closed. To restore the coming-soon page, remove the brochure flag or set it to `closed`.
 
 The email request form prepares a message to the business mailbox from the visitor’s first name and email. The visitor opens their email app and sends it. This route makes no subscriber database writes. Historical records remain available through the owner-only export until the owner decides how to retain them. The former Sheets sync endpoint is disabled.
+
+### Automatic email delivery
+
+To replace the email draft step with a single form submission, configure the following four production Pages variables:
+
+| Variable | Value |
+| --- | --- |
+| `BOOKING_ALERT_RESEND_KEY` | Encrypted API key limited to sending from the verified sender domain |
+| `BOOKING_ALERT_FROM` | Verified sender address |
+| `BOOKING_ALERT_TURNSTILE_SITE_KEY` | Turnstile public site key for the canonical production hostname |
+| `BOOKING_ALERT_TURNSTILE_SECRET` | Encrypted Turnstile secret |
+
+The form uses automatic delivery only when all four are configured. Redeploy, send one fictional request, and verify receipt at the fixed business inbox with subject **Notification of open appointment**. A rejected provider response must show an error rather than confirmation. The function does not store requests in D1 or send an email to the visitor. The old owner export covers historical signups only.

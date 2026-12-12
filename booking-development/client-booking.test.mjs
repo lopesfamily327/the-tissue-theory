@@ -423,3 +423,28 @@ test("booking update prepares an email without database writes",async()=>{
  const {onRequest:sync}=await import("../functions/booking-updates-sync.js");
  assert.equal(sync().status,404);
 });
+
+test("automatic booking notification sends only to the business inbox and never writes a signup",async t=>{
+ const {onRequest:updates}=await import("../functions/booking-updates.js");
+ const settings={...env,SITE_BROCHURE_MODE:"public",CLIENT_BOOKING_MODE:"closed",
+  BOOKING_ALERT_RESEND_KEY:"fixture",BOOKING_ALERT_FROM:"alerts@example.com",
+  BOOKING_ALERT_TURNSTILE_SITE_KEY:"fixture",BOOKING_ALERT_TURNSTILE_SECRET:"fixture",
+  CLIENT_BOOKING_DB:{prepare(){assert.fail("Automatic alert touched the database");}}};
+ let verified=false,writes=0;
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  if(url.includes("/siteverify"))return Response.json({success:verified,hostname:new URL(origin).hostname,action:"booking-update"});
+  assert.equal(url,"https://api.resend.com/emails");
+  assert.deepEqual(JSON.parse(options.body),{from:"alerts@example.com",to:["thetissuetheory@gmail.com"],subject:"Notification of open appointment",
+   text:"Danielle (fixture@example.com) requests to be notified when appointments open."});
+  assert.match(options.headers["Idempotency-Key"],/^booking-update-[a-f0-9]{64}$/);
+  writes++;
+  return writes===1?Response.json({id:"test-acceptance"}):new Response(null,{status:429});
+ });
+ const submit=()=>updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST",headers:{Origin:origin},
+  body:new URLSearchParams({first:"Danielle",email:"fixture@example.com","cf-turnstile-response":"fixture"})})});
+ assert.equal((await submit()).status,400);
+ assert.equal(writes,0);
+ verified=true;
+ assert.match(await (await submit()).text(),/Request sent/);
+ assert.equal((await submit()).status,503);
+});
