@@ -3,3 +3,23 @@
 .about-intro{display:grid;grid-template-columns:minmax(0,280px) minmax(0,1fr);align-items:center;gap:clamp(24px,5vw,54px);margin-bottom:2rem}
 .about-portrait{display:block;width:100%;height:auto;border:1px solid #c8b79c;border-radius:4px}
 @media(max-width:680px){.about-intro{grid-template-columns:1fr;gap:24px}.about-portrait{max-width:290px;margin-inline:auto}}
+
+.approach-page{max-width:1040px}
+.approach-navigation{width:100%;margin:0 0 clamp(28px,5vw,56px);gap:12px;align-items:stretch}
+.approach-navigation .approach-link{justify-content:center;align-items:center;gap:4px;min-width:0;padding:12px 8px;color:inherit;line-height:1.35}
+.approach-navigation .approach-link img{width:42px;height:42px;margin:0}
+.approach-link[aria-current="page"]{border-color:#a45d46;background:#eddfce;font-weight:700;box-shadow:inset 0 -3px #a45d46}
+.approach-navigation .approach-link:hover{border-color:#a45d46;background:#eddfce}
+.approach-heading{max-width:720px;margin:0 0 28px}
+.approach-heading h1{margin-bottom:.3em}
+.approach-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.approach-detail{padding:clamp(20px,4vw,34px);text-align:left;align-items:start}
+.approach-detail h2{font-size:clamp(24px,3.2vw,34px);margin:0 0 .4em}
+.approach-detail p{font-size:inherit;flex:0;margin:0}
+.approach-detail a{font-size:inherit;margin-top:.8em}
+.approach-session{grid-column:1/-1}
+.approach-actions{margin-top:24px}
+@media(max-width:620px){
+ .approach-navigation{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .approach-details{grid-template-columns:1fr}
+}
