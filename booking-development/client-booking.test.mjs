@@ -397,54 +397,20 @@ test("brochure can open independently while appointments stay closed",async()=>{
  assert.equal(await (await site({request:new Request(origin+"/"),env:{...settings,ASSETS:asset},next})).text(),"/brochure/");
  assert.equal((await onRequest({request:new Request(origin+"/book"),env:settings})).status,404);
  const updatePage=await updates({request:new Request(origin+"/booking-updates"),env:settings});
- assert.match(await updatePage.text(),/No open appointments.*Prepare email request/s);
- const denied=await updates({request:new Request(origin+"/booking-updates?export=1"),env:settings});
- assert.equal(denied.status,403);
+ assert.match(await updatePage.text(),/No appointments are available right now.*Check back soon/s);
  const hidden=await updates({request:new Request(origin+"/booking-updates"),env:{...settings,SITE_BROCHURE_MODE:"closed"}});
  assert.equal(hidden.status,404);
 });
 
-test("booking update prepares an email without database writes",async()=>{
+test("closed appointments page accepts no signups and has no subscriber export",async()=>{
  const {onRequest:updates}=await import("../functions/booking-updates.js");
  const settings={...env,CLIENT_BOOKING_MODE:"closed",SITE_BROCHURE_MODE:"public",
-  CLIENT_BOOKING_DB:{prepare(){assert.fail("Email request touched the database");}}};
- const send=(first,email,source=origin)=>updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST",
-  headers:{Origin:source},body:new URLSearchParams({first,email})})});
- assert.equal((await send("Test","fixture@example.com","https://example.com")).status,403);
- assert.equal((await send("","fixture@example.com")).status,400);
- assert.equal((await send("Test","invalid")).status,400);
- const response=await send('Test "Name"','fixture@example.com');
+  CLIENT_BOOKING_DB:{prepare(){assert.fail("Appointments notice touched the database");}}};
+ const response=await updates({env:settings,request:new Request(origin+"/booking-updates?export=1")});
  assert.equal(response.status,200);
- const html=await response.text();
- assert.match(html,/mailto:thetissuetheory@gmail.com/);
- assert.match(html,/fixture%40example.com/);
- assert.match(html,/Open email app/);
- assert.equal((await updates({env:settings,request:new Request(origin+"/booking-updates?export=1")})).status,403);
+ assert.doesNotMatch(await response.text(),/<form|mailto:|<input/);
+ const post=await updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST"})});
+ assert.equal(post.status,405);
  const {onRequest:sync}=await import("../functions/booking-updates-sync.js");
  assert.equal(sync().status,404);
-});
-
-test("automatic booking notification sends only to the business inbox and never writes a signup",async t=>{
- const {onRequest:updates}=await import("../functions/booking-updates.js");
- const settings={...env,SITE_BROCHURE_MODE:"public",CLIENT_BOOKING_MODE:"closed",
-  BOOKING_ALERT_RESEND_KEY:"fixture",BOOKING_ALERT_FROM:"alerts@example.com",
-  BOOKING_ALERT_TURNSTILE_SITE_KEY:"fixture",BOOKING_ALERT_TURNSTILE_SECRET:"fixture",
-  CLIENT_BOOKING_DB:{prepare(){assert.fail("Automatic alert touched the database");}}};
- let verified=false,writes=0;
- t.mock.method(globalThis,"fetch",async (url,options)=>{
-  if(url.includes("/siteverify"))return Response.json({success:verified,hostname:new URL(origin).hostname,action:"booking-update"});
-  assert.equal(url,"https://api.resend.com/emails");
-  assert.deepEqual(JSON.parse(options.body),{from:"alerts@example.com",to:["thetissuetheory@gmail.com"],subject:"Notification of open appointment",
-   text:"Danielle (fixture@example.com) requests to be notified when appointments open."});
-  assert.match(options.headers["Idempotency-Key"],/^booking-update-[a-f0-9]{64}$/);
-  writes++;
-  return writes===1?Response.json({id:"test-acceptance"}):new Response(null,{status:429});
- });
- const submit=()=>updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST",headers:{Origin:origin},
-  body:new URLSearchParams({first:"Danielle",email:"fixture@example.com","cf-turnstile-response":"fixture"})})});
- assert.equal((await submit()).status,400);
- assert.equal(writes,0);
- verified=true;
- assert.match(await (await submit()).text(),/Request sent/);
- assert.equal((await submit()).status,503);
 });
