@@ -25,7 +25,7 @@ const setCookie=id=>cookieName+"="+id+"; Path=/; Secure; HttpOnly; SameSite=Lax;
 const page=(title,body,status=200,extra={})=>new Response(
  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
  '<title>'+escape(title)+' | The Tissue Theory</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f2e8;color:#513d30;font:17px/1.55 Georgia,serif}main{max-width:680px;margin:auto;padding:24px}header{text-align:center;border-bottom:1px solid #c8b79c;padding-bottom:18px}header img{width:74px}h1,h2{font-weight:400}fieldset,section{border:1px solid #c8b79c;background:#fffdf7;padding:18px;margin:16px 0}label{display:block;margin:10px 0}input:not([type=radio],[type=checkbox]),select{display:block;width:100%;font:inherit;padding:9px}button{min-height:44px;background:#954b38;color:white;border:0;padding:10px 16px;font:inherit;cursor:pointer}a{color:#874934}</style>'+
- '<main><header><img src="/assets/logo.webp" alt=""><div>The Tissue Theory · Stafford, Virginia</div></header><h1>'+escape(title)+'</h1>'+body+
+ '<main><header><a href="/" aria-label="The Tissue Theory home"><img src="/assets/header-logo.png" alt=""></a><div>The Tissue Theory · Stafford, Virginia</div></header><h1>'+escape(title)+'</h1>'+body+
  '<p><a href="/book?new=1">Choose a session</a></p></main></html>',{status,headers:{...headers,...extra}});
 const unavailable=()=>page("Booking is unavailable","<p>Please contact The Tissue Theory for assistance.</p>",503);
 const pausePage=retryAt=>page("Booking is temporarily paused",
