@@ -425,3 +425,27 @@ test("signup stores a fictional address once, rejects cross-origin requests and 
  assert.equal((await updates({env:settings,request:new Request(origin+"/booking-updates?export=1")})).status,403);
  assert.equal((await updates({env:settings,request:new Request("https://booking-sandbox.the-tissue-theory.pages.dev/booking-updates")})).status,403);
 });
+
+test("Sheets sync releases paginated signup data only to the configured business job",async()=>{
+ const {onRequest:sync}=await import("../functions/booking-updates-sync.js");
+ let reads=0;
+ const key="k".repeat(64);
+ const settings={...env,SITE_BROCHURE_MODE:"public",CLIENT_BOOKING_MODE:"closed",BOOKING_UPDATES_SYNC_KEY:key,
+  CLIENT_BOOKING_DB:{prepare(sql){
+   assert.match(sql,/FROM booking_update_subscribers WHERE rowid>\? ORDER BY rowid LIMIT 100/);
+   reads++;
+   return {bind(after){assert.equal(after,12);return {all:async()=>({results:[{id:13,email:"fixture@example.com",subscribed_at:1000}]})};}};
+  }},
+ };
+ const request=(token,after="12",host=origin)=>new Request(host+"/booking-updates-sync?after="+after,{headers:token?{Authorization:"Bearer "+token}:{}});
+ assert.equal((await sync({env:settings,request:request()})).status,404);
+ assert.equal((await sync({env:settings,request:request("z".repeat(64))})).status,404);
+ assert.equal((await sync({env:settings,request:request(key,"12","https://booking-sandbox.the-tissue-theory.pages.dev")})).status,404);
+ assert.equal((await sync({env:settings,request:request(key,"no")})).status,400);
+ assert.equal(reads,0);
+ const result=await sync({env:settings,request:request(key)});
+ assert.equal(result.status,200);
+ assert.equal(result.headers.get("Cache-Control"),"no-store");
+ assert.equal((await result.json()).signups[0].id,13);
+ assert.equal(reads,1);
+});
