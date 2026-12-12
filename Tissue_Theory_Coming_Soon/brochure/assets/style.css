@@ -46,8 +46,8 @@
  .philosophy-copy{padding-left:18px}
 }
 
-/* Subtle sage grounds the approach and available enhancements. */
-:root{--sage-panel:#e7eadf;--sage-outline:#bbc2ae}
-#services.band,.enhancements{background:var(--sage-panel)}
-.enhancements{border-color:var(--sage-outline)}
-.enhancement-grid span{border-bottom-color:var(--sage-outline)}
+/* Dusty rose accents echo the warm strands in the mark. */
+:root{--rose-wash:#edd8d0;--rose-edge:#bd8b7d;--rose-ink:#704338}
+#services.band{background:#eee2d1}
+.enhancement-grid span{background:var(--rose-wash);color:var(--rose-ink);border:1px solid #d8b5a9;border-radius:3px;padding:8px 12px}
+.approach-navigation .approach-link[aria-current="page"]{background:var(--rose-wash);border-color:var(--rose-edge);box-shadow:inset 0 -3px var(--rose-edge)}
