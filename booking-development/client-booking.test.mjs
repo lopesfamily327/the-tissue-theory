@@ -401,3 +401,25 @@ test("brochure can open independently while appointments stay closed",async()=>{
  const hidden=await updates({request:new Request(origin+"/booking-updates"),env:{...settings,SITE_BROCHURE_MODE:"closed"}});
  assert.equal(hidden.status,404);
 });
+
+test("signup stores a fictional address once, rejects cross-origin requests and keeps export private",async t=>{
+ const {onRequest:updates}=await import("../functions/booking-updates.js");
+ const {DatabaseSync}=await import("node:sqlite");
+ const {readFileSync}=await import("node:fs");
+ const sql=new DatabaseSync(":memory:");
+ t.after(()=>sql.close());
+ for(const file of ["client-booking-schema.sql","booking-updates-schema.sql"])
+  sql.exec(readFileSync(new URL(file,import.meta.url),"utf8"));
+ const db={prepare(query){return {bind:(...args)=>({run:()=>({meta:sql.prepare(query).run(...args)})})};},
+  batch:async statements=>statements.map(statement=>statement.run())};
+ const settings={...env,CLIENT_BOOKING_MODE:"closed",SITE_BROCHURE_MODE:"public",CLIENT_BOOKING_DB:db};
+ const send=(email,source=origin)=>updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST",
+  headers:{Origin:source,"CF-Connecting-IP":"192.0.2.2"},body:new URLSearchParams({email})})});
+ assert.equal((await send("fixture@example.com","https://example.com")).status,403);
+ assert.equal((await send("invalid")).status,400);
+ assert.equal((await send("Fixture@example.com")).status,200);
+ assert.equal((await send("fixture@example.com")).status,200);
+ assert.equal(sql.prepare("SELECT count(*) AS count FROM booking_update_subscribers").get().count,1);
+ assert.equal((await updates({env:settings,request:new Request(origin+"/booking-updates?export=1")})).status,403);
+ assert.equal((await updates({env:settings,request:new Request("https://booking-sandbox.the-tissue-theory.pages.dev/booking-updates")})).status,403);
+});

@@ -7,11 +7,14 @@ const headers={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-sto
 const page=(content,status=200)=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Appointments | The Tissue Theory</title><style>body{background:#f7f2e8;color:#513d30;font:17px/1.6 Georgia,serif;margin:0}main{max-width:540px;margin:3rem auto;padding:1.3rem}img{width:76px}input,button{font:inherit;box-sizing:border-box;min-height:44px;padding:.5rem}input[type=email]{width:100%}button{background:#874934;color:white;border:0}a{color:#874934}</style><main><img src="/assets/logo.webp" alt=""><p>The Tissue Theory · Stafford, Virginia</p>'+content+'<p><a href="/brochure/">Back to the website</a></p></main></html>',{status,headers});
 
 export async function onRequest({request,env}){
- if(!brochureIsPublic(request,env))return page("<h1>Page unavailable</h1>",404);
  const url=new URL(request.url);
- const db=env.CLIENT_BOOKING_DB;
+ const preview=url.origin==="https://booking-sandbox.the-tissue-theory.pages.dev";
+ if(preview){
+  if((await verifyOwner(request,env)).ok!==true)return page("<h1>Owner sign-in required</h1>",403);
+ }else if(!brochureIsPublic(request,env))return page("<h1>Page unavailable</h1>",404);
+ const db=preview?env.DB:env.CLIENT_BOOKING_DB;
  const key=env.CLIENT_BOOKING_RATE_LIMIT_KEY?.trim();
- const signupReady=db&&/^[A-Za-z0-9_-]{32,128}$/.test(key||"");
+ const signupReady=db&&(preview||/^[A-Za-z0-9_-]{32,128}$/.test(key||""));
  if(url.searchParams.has("export")){
   if(request.method!=="GET"||!(await verifyOwner(request,env)).ok)return page("<h1>Owner sign-in required</h1>",403);
   try{
@@ -40,8 +43,13 @@ export async function onRequest({request,env}){
   }
   const email=new URLSearchParams(body+decoder.decode()).get("email")?.trim().toLowerCase();
   if(!email||email.length>180||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return page("<h1>Enter a valid email address</h1>",400);
-  const allowed=await takeClientBookingAttempt(db,key+":booking-updates",request.headers.get("CF-Connecting-IP"));
-  if(!allowed.ok)return page("<h1>Try again in a few minutes</h1>",429);
+  if(preview){
+   if(!email.endsWith("@example.com"))return page("<h1>Use a fictional example.com email in preview</h1>",400);
+   await db.prepare("CREATE TABLE IF NOT EXISTS booking_update_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, subscribed_at INTEGER NOT NULL)").run();
+  }else{
+   const allowed=await takeClientBookingAttempt(db,key+":booking-updates",request.headers.get("CF-Connecting-IP"));
+   if(!allowed.ok)return page("<h1>Try again in a few minutes</h1>",429);
+  }
   await db.prepare("INSERT OR IGNORE INTO booking_update_subscribers (email,subscribed_at) VALUES (?,?)").bind(email,Date.now()).run();
   return page("<h1>Thanks for signing up</h1><p>We’ll let you know when appointments open.</p>");
  }catch{return page("<h1>Signup is temporarily unavailable</h1><p>Please try again later.</p>",503);}
