@@ -23,3 +23,17 @@
  .approach-navigation{grid-template-columns:repeat(2,minmax(0,1fr))}
  .approach-details{grid-template-columns:1fr}
 }
+
+/* Warm olive sampled from the logo’s woven strand. */
+:root{--olive-thread:#a08c61;--olive-ink:#62583a;--olive-paper:#f0ecdf;--olive-rule:#b1a07c}
+.eyebrow{color:var(--olive-ink)}
+.band{background:var(--olive-paper)}
+.card{border-color:#d3c8ae}
+.approach-link[aria-current="page"],.approach-navigation .approach-link:hover{background:#ece6d6;border-color:var(--olive-thread)}
+.approach-link[aria-current="page"]{box-shadow:inset 0 -3px var(--olive-thread)}
+.session{border-top-color:var(--olive-thread)}
+.botanical-philosophy{position:relative;isolation:isolate}
+.botanical-philosophy::after{content:"";position:absolute;inset:auto clamp(14px,4vw,66px) 14px auto;width:104px;height:145px;background:url("eucalyptus-sprig.webp") center/contain no-repeat;opacity:.72;pointer-events:none;z-index:-1}
+@media(min-width:1000px){.botanical-philosophy>div{padding-right:100px}}
+@media(max-width:999px){.botanical-philosophy::after{width:64px;height:82px;opacity:.36;bottom:8px}.botanical-philosophy>div{padding-right:54px}}
+@media(max-width:650px){.botanical-philosophy>div{padding-right:28px}.botanical-philosophy::after{right:5px;opacity:.26}}
