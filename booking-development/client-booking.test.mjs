@@ -315,14 +315,15 @@ test("pause closes public booking while preserving the protected owner desk",asy
  assert.equal(clientBookingConfig(desk,{...paused,CLIENT_BOOKING_MODE:"closed"},{ownerDesk:true}),null);
 });
 
-test("only the configured live host redirects the home page to the brochure",async()=>{
+test("only the configured live host maps brochure routes",async()=>{
  const {onRequest:site}=await import("../functions/_middleware.js");
  const next=async()=>new Response("Coming soon");
  const request=new Request(origin+"/");
- const active=await site({request,env,next});
- assert.equal(active.status,302);
- assert.equal(active.headers.get("Location"),"/brochure/");
- assert.equal(active.headers.get("Cache-Control"),"no-store");
+ const assets={fetch:async req=>{assert.equal(new URL(req.url).pathname,"/brochure/");return new Response("Brochure");}};
+ assert.equal(await (await site({request,env:{...env,ASSETS:assets},next})).text(),"Brochure");
+ const legacy=await site({request:new Request(origin+"/brochure/about.html"),env,next});
+ assert.equal(legacy.headers.get("Location"),"/about");
+ assert.equal(legacy.headers.get("Cache-Control"),"no-store");
  for(const settings of [{...env,CLIENT_BOOKING_MODE:"paused"},{...env,CLIENT_BOOKING_MODE:"closed"},{...env,CLIENT_BOOKING_DB:undefined}]){
   assert.equal(await (await site({request,env:settings,next})).text(),"Coming soon");
  }
@@ -392,7 +393,8 @@ test("brochure can open independently while appointments stay closed",async()=>{
  const {onRequest:updates}=await import("../functions/booking-updates.js");
  const settings={...env,CLIENT_BOOKING_MODE:"closed",SITE_BROCHURE_MODE:"public"};
  const next=async()=>new Response("Coming soon");
- assert.equal((await site({request:new Request(origin+"/"),env:settings,next})).headers.get("Location"),"/brochure/");
+ const asset={fetch:async req=>new Response(new URL(req.url).pathname)};
+ assert.equal(await (await site({request:new Request(origin+"/"),env:{...settings,ASSETS:asset},next})).text(),"/brochure/");
  assert.equal((await onRequest({request:new Request(origin+"/book"),env:settings})).status,404);
  const updatePage=await updates({request:new Request(origin+"/booking-updates"),env:settings});
  assert.match(await updatePage.text(),/No open appointments.*Notify me when booking opens/s);
