@@ -386,3 +386,18 @@ test("production readiness distinguishes a staged calendar from an unsafe live c
  assert.equal(unavailable.status,503);
  assert.match(await unavailable.text(),/Stripe<\/strong>.*Could not verify/);
 });
+
+test("brochure can open independently while appointments stay closed",async()=>{
+ const {onRequest:site}=await import("../functions/_middleware.js");
+ const {onRequest:updates}=await import("../functions/booking-updates.js");
+ const settings={...env,CLIENT_BOOKING_MODE:"closed",SITE_BROCHURE_MODE:"public"};
+ const next=async()=>new Response("Coming soon");
+ assert.equal((await site({request:new Request(origin+"/"),env:settings,next})).headers.get("Location"),"/brochure/");
+ assert.equal((await onRequest({request:new Request(origin+"/book"),env:settings})).status,404);
+ const updatePage=await updates({request:new Request(origin+"/booking-updates"),env:settings});
+ assert.match(await updatePage.text(),/No open appointments.*Notify me when booking opens/s);
+ const denied=await updates({request:new Request(origin+"/booking-updates?export=1"),env:settings});
+ assert.equal(denied.status,403);
+ const hidden=await updates({request:new Request(origin+"/booking-updates"),env:{...settings,SITE_BROCHURE_MODE:"closed"}});
+ assert.equal(hidden.status,404);
+});

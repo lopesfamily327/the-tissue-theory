@@ -48,3 +48,9 @@ Use the same accepted Access audience on both protected routes, `/book-readiness
 ## Release evidence
 
 See [launch-readiness.md](launch-readiness.md) for verified sandbox milestones and open items. Record the approved production commit, the canonical domain, the deployment verified for rollback, and the outcome of each post-release check. Keep keys and client records outside the repository.
+
+## Brochure release with appointments closed
+
+Keep `CLIENT_BOOKING_MODE=closed`. Set `SITE_BROCHURE_MODE=public` on the approved canonical Pages deployment to open the brochure. Appointment links go to `/booking-updates` and the client booking route remains closed. To restore the coming-soon page, remove the brochure flag or set it to `closed`.
+
+For email signups, apply `booking-development/booking-updates-schema.sql` to the dedicated database and configure the existing `CLIENT_BOOKING_RATE_LIMIT_KEY` secret. Verify the closed page, signup using one fictional address, duplicate submission, and the owner-protected export at `/booking-updates?export=1`. Add that exact route to the owner Access application before launch. The export is a subscriber list for the owner. Sending the eventual opening announcement is a separate action. The site does not send a message on signup.
