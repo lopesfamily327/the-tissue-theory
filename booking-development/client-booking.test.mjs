@@ -397,55 +397,29 @@ test("brochure can open independently while appointments stay closed",async()=>{
  assert.equal(await (await site({request:new Request(origin+"/"),env:{...settings,ASSETS:asset},next})).text(),"/brochure/");
  assert.equal((await onRequest({request:new Request(origin+"/book"),env:settings})).status,404);
  const updatePage=await updates({request:new Request(origin+"/booking-updates"),env:settings});
- assert.match(await updatePage.text(),/No open appointments.*Notify me when booking opens/s);
+ assert.match(await updatePage.text(),/No open appointments.*Prepare email request/s);
  const denied=await updates({request:new Request(origin+"/booking-updates?export=1"),env:settings});
  assert.equal(denied.status,403);
  const hidden=await updates({request:new Request(origin+"/booking-updates"),env:{...settings,SITE_BROCHURE_MODE:"closed"}});
  assert.equal(hidden.status,404);
 });
 
-test("signup stores a fictional address once, rejects cross-origin requests and keeps export private",async t=>{
+test("booking update prepares an email without database writes",async()=>{
  const {onRequest:updates}=await import("../functions/booking-updates.js");
- const {DatabaseSync}=await import("node:sqlite");
- const {readFileSync}=await import("node:fs");
- const sql=new DatabaseSync(":memory:");
- t.after(()=>sql.close());
- for(const file of ["client-booking-schema.sql","booking-updates-schema.sql"])
-  sql.exec(readFileSync(new URL(file,import.meta.url),"utf8"));
- const db={prepare(query){return {bind:(...args)=>({run:()=>({meta:sql.prepare(query).run(...args)})})};},
-  batch:async statements=>statements.map(statement=>statement.run())};
- const settings={...env,CLIENT_BOOKING_MODE:"closed",SITE_BROCHURE_MODE:"public",CLIENT_BOOKING_DB:db};
- const send=(email,source=origin)=>updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST",
-  headers:{Origin:source,"CF-Connecting-IP":"192.0.2.2"},body:new URLSearchParams({email})})});
- assert.equal((await send("fixture@example.com","https://example.com")).status,403);
- assert.equal((await send("invalid")).status,400);
- assert.equal((await send("Fixture@example.com")).status,200);
- assert.equal((await send("fixture@example.com")).status,200);
- assert.equal(sql.prepare("SELECT count(*) AS count FROM booking_update_subscribers").get().count,1);
+ const settings={...env,CLIENT_BOOKING_MODE:"closed",SITE_BROCHURE_MODE:"public",
+  CLIENT_BOOKING_DB:{prepare(){assert.fail("Email request touched the database");}}};
+ const send=(first,email,source=origin)=>updates({env:settings,request:new Request(origin+"/booking-updates",{method:"POST",
+  headers:{Origin:source},body:new URLSearchParams({first,email})})});
+ assert.equal((await send("Test","fixture@example.com","https://example.com")).status,403);
+ assert.equal((await send("","fixture@example.com")).status,400);
+ assert.equal((await send("Test","invalid")).status,400);
+ const response=await send('Test "Name"','fixture@example.com');
+ assert.equal(response.status,200);
+ const html=await response.text();
+ assert.match(html,/mailto:thetissuetheory@gmail.com/);
+ assert.match(html,/fixture%40example.com/);
+ assert.match(html,/Open email app/);
  assert.equal((await updates({env:settings,request:new Request(origin+"/booking-updates?export=1")})).status,403);
- assert.equal((await updates({env:settings,request:new Request("https://booking-sandbox.the-tissue-theory.pages.dev/booking-updates")})).status,403);
-});
-
-test("Sheets sync releases paginated signup data only to the configured business job",async()=>{
  const {onRequest:sync}=await import("../functions/booking-updates-sync.js");
- let reads=0;
- const key="k".repeat(64);
- const settings={...env,SITE_BROCHURE_MODE:"public",CLIENT_BOOKING_MODE:"closed",BOOKING_UPDATES_SYNC_KEY:key,
-  CLIENT_BOOKING_DB:{prepare(sql){
-   assert.match(sql,/FROM booking_update_subscribers WHERE rowid>\? ORDER BY rowid LIMIT 100/);
-   reads++;
-   return {bind(after){assert.equal(after,12);return {all:async()=>({results:[{id:13,email:"fixture@example.com",subscribed_at:1000}]})};}};
-  }},
- };
- const request=(token,after="12",host=origin)=>new Request(host+"/booking-updates-sync?after="+after,{headers:token?{Authorization:"Bearer "+token}:{}});
- assert.equal((await sync({env:settings,request:request()})).status,404);
- assert.equal((await sync({env:settings,request:request("z".repeat(64))})).status,404);
- assert.equal((await sync({env:settings,request:request(key,"12","https://booking-sandbox.the-tissue-theory.pages.dev")})).status,404);
- assert.equal((await sync({env:settings,request:request(key,"no")})).status,400);
- assert.equal(reads,0);
- const result=await sync({env:settings,request:request(key)});
- assert.equal(result.status,200);
- assert.equal(result.headers.get("Cache-Control"),"no-store");
- assert.equal((await result.json()).signups[0].id,13);
- assert.equal(reads,1);
+ assert.equal(sync().status,404);
 });
